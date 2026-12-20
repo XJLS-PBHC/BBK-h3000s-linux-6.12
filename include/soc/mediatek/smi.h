@@ -25,6 +25,21 @@ struct mtk_smi_larb_iommu {
 	unsigned char  bank[32];
 };
 
+int mtk_smi_larb_sync_ports(struct device *larbdev);
+int mtk_smi_larb_set_ostd(struct device *larbdev, unsigned int port, u32 ostd);
+
+#else
+
+static inline int mtk_smi_larb_sync_ports(struct device *larbdev)
+{
+	return -ENODEV;
+}
+
+static inline int mtk_smi_larb_set_ostd(struct device *larbdev, unsigned int port, u32 ostd)
+{
+	return -ENODEV;
+}
+
 #endif
 
 #endif

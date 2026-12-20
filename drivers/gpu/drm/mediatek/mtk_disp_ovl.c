@@ -8,6 +8,7 @@
 #include <drm/drm_framebuffer.h>
 
 #include <linux/clk.h>
+#include <linux/iopoll.h>
 #include <linux/component.h>
 #include <linux/module.h>
 #include <linux/of.h>
@@ -42,6 +43,9 @@
 #define DISP_REG_OVL_RDMA_CTRL(n)		(0x00c0 + 0x20 * (n))
 #define DISP_REG_OVL_RDMA_GMC(n)		(0x00c8 + 0x20 * (n))
 #define DISP_REG_OVL_ADDR_MT2701		0x0040
+#define DISP_REG_OVL_FLOW_CTRL_DBG		0x0240
+#define OVL_IDLE				BIT(0)
+#define DISP_REG_OVL_RDMA_DBG(n)		(0x024c + 4 * (n))
 #define DISP_REG_OVL_CLRFMT_EXT			0x02d0
 #define OVL_CON_CLRFMT_BIT_DEPTH_MASK(n)		(GENMASK(1, 0) << (4 * (n)))
 #define OVL_CON_CLRFMT_BIT_DEPTH(depth, n)		((depth) << (4 * (n)))
@@ -165,7 +169,16 @@ struct mtk_disp_ovl {
 	const struct mtk_disp_ovl_data	*data;
 	void				(*vblank_cb)(void *data);
 	void				*vblank_cb_data;
+	/* Background colour; 0 keeps opaque black. */
+	u32				bgclr;
 };
+
+void mtk_ovl_set_bgclr(struct device *dev, u32 argb)
+{
+	struct mtk_disp_ovl *ovl = dev_get_drvdata(dev);
+
+	ovl->bgclr = argb;
+}
 
 static irqreturn_t mtk_disp_ovl_irq_handler(int irq, void *dev_id)
 {
@@ -271,6 +284,67 @@ void mtk_ovl_start(struct device *dev)
 	writel_relaxed(0x1, ovl->regs + DISP_REG_OVL_EN);
 }
 
+void mtk_ovl_quiesce_bootloader(struct device *dev)
+{
+	struct mtk_disp_ovl *ovl = dev_get_drvdata(dev);
+	u32 en, src, flow, rdma2, sta = 0, val = 0;
+	unsigned int i;
+	int ret_vb, ret, ret_rst;
+
+	if (clk_prepare_enable(ovl->clk))
+		return;
+
+	en = readl(ovl->regs + DISP_REG_OVL_EN);
+	src = readl(ovl->regs + DISP_REG_OVL_SRC_CON);
+	if (!(en & 1) && !src)
+		goto out_clk;
+
+	flow = readl(ovl->regs + DISP_REG_OVL_FLOW_CTRL_DBG);
+	rdma2 = readl(ovl->regs + DISP_REG_OVL_RDMA_DBG(2));
+
+	/*
+	 * Wait for current LK frame to finish (VBLANK / FME_CPL or idle/wait_SOF
+	 * with no active SMI burst) BEFORE disabling OVL_EN, and never clear
+	 * SRC_CON / RDMA_CTRL mid-burst or RDMA2 locks up in s_w_rst (0x200).
+	 */
+	writel(0, ovl->regs + DISP_REG_OVL_INTEN);
+	writel(0, ovl->regs + DISP_REG_OVL_INTSTA);
+	ret_vb = readl_poll_timeout_atomic(ovl->regs + DISP_REG_OVL_FLOW_CTRL_DBG,
+		val,
+		((val & 0x3ff) <= 0x2 ||
+		 (readl(ovl->regs + DISP_REG_OVL_INTSTA) & OVL_FME_CPL_INT)) &&
+		!(readl(ovl->regs + DISP_REG_OVL_RDMA_DBG(2)) & BIT(30)) &&
+		!(readl(ovl->regs + DISP_REG_OVL_RDMA_DBG(3)) & BIT(30)),
+		10, 50000);
+	sta = readl(ovl->regs + DISP_REG_OVL_INTSTA);
+
+	writel(0, ovl->regs + DISP_REG_OVL_EN);
+	ret = readl_poll_timeout_atomic(ovl->regs + DISP_REG_OVL_FLOW_CTRL_DBG,
+					val, val & OVL_IDLE, 50, 50000);
+
+	writel(0, ovl->regs + DISP_REG_OVL_INTSTA);
+	writel(0, ovl->regs + DISP_REG_OVL_SRC_CON);
+	for (i = 0; i < ovl->data->layer_nr; i++)
+		writel(0, ovl->regs + DISP_REG_OVL_RDMA_CTRL(i));
+
+	writel(1, ovl->regs + DISP_REG_OVL_RST);
+	writel(0, ovl->regs + DISP_REG_OVL_RST);
+	ret_rst = readl_poll_timeout_atomic(ovl->regs + DISP_REG_OVL_FLOW_CTRL_DBG,
+					    val, val & OVL_IDLE, 50, 20000);
+
+	for (i = 0; i < ovl->data->layer_nr; i++) {
+		writel(0, ovl->regs + DISP_REG_OVL_CON(i));
+		writel(0, ovl->regs + DISP_REG_OVL_ADDR(ovl, i));
+	}
+
+	dev_info(dev, "quiesced LK OVL: pre(en=%#x src=%#x flow=%#x rdma2=%#x) vb=%d(sta=%#x) post(flow=%#x rdma2=%#x ret=%d/%d)\n",
+		 en, src, flow, rdma2, ret_vb, sta, val,
+		 readl(ovl->regs + DISP_REG_OVL_RDMA_DBG(2)), ret, ret_rst);
+
+out_clk:
+	clk_disable_unprepare(ovl->clk);
+}
+
 void mtk_ovl_stop(struct device *dev)
 {
 	struct mtk_disp_ovl *ovl = dev_get_drvdata(dev);
@@ -324,8 +398,8 @@ void mtk_ovl_config(struct device *dev, unsigned int w,
 	 * The background color must be opaque black (ARGB),
 	 * otherwise the alpha blending will have no effect
 	 */
-	mtk_ddp_write_relaxed(cmdq_pkt, OVL_COLOR_ALPHA, &ovl->cmdq_reg,
-			      ovl->regs, DISP_REG_OVL_ROI_BGCLR);
+	mtk_ddp_write_relaxed(cmdq_pkt, ovl->bgclr ?: OVL_COLOR_ALPHA,
+			      &ovl->cmdq_reg, ovl->regs, DISP_REG_OVL_ROI_BGCLR);
 
 	mtk_ddp_write(cmdq_pkt, 0x1, &ovl->cmdq_reg, ovl->regs, DISP_REG_OVL_RST);
 	mtk_ddp_write(cmdq_pkt, 0x0, &ovl->cmdq_reg, ovl->regs, DISP_REG_OVL_RST);
@@ -513,13 +587,19 @@ void mtk_ovl_layer_config(struct device *dev, unsigned int idx,
 
 	con = mtk_ovl_fmt_convert(ovl, state);
 	if (state->base.fb) {
+		/*
+		 * Without blend modes the bottom layer only ever blends with the
+		 * black background, where premultiplied alpha changes nothing.
+		 */
+		bool opaque = !ovl->data->blend_modes && idx == 0;
+
 		con |= state->base.alpha & OVL_CON_ALPHA;
 
 		/*
 		 * For blend_modes supported SoCs, always enable alpha blending.
 		 * For blend_modes unsupported SoCs, enable alpha blending when has_alpha is set.
 		 */
-		if (blend_mode || state->base.fb->format->has_alpha)
+		if (!opaque && (blend_mode || state->base.fb->format->has_alpha))
 			con |= OVL_CON_AEN;
 
 		/*
@@ -528,7 +608,8 @@ void mtk_ovl_layer_config(struct device *dev, unsigned int idx,
 		 * For RGB888 related formats, whether CONST_BLD is enabled or not won't
 		 * affect the result. Therefore we use !has_alpha as the condition.
 		 */
-		if (blend_mode == DRM_MODE_BLEND_PIXEL_NONE || !state->base.fb->format->has_alpha)
+		if (opaque || blend_mode == DRM_MODE_BLEND_PIXEL_NONE ||
+		    !state->base.fb->format->has_alpha)
 			ignore_pixel_alpha = OVL_CONST_BLEND;
 	}
 
@@ -569,6 +650,7 @@ void mtk_ovl_layer_config(struct device *dev, unsigned int idx,
 
 	mtk_ovl_set_bit_depth(dev, idx, fmt, cmdq_pkt);
 	mtk_ovl_layer_on(dev, idx, cmdq_pkt);
+
 }
 
 void mtk_ovl_bgclr_in_on(struct device *dev)
@@ -676,6 +758,8 @@ static const struct mtk_disp_ovl_data mt2701_ovl_driver_data = {
 static const struct mtk_disp_ovl_data mt8173_ovl_driver_data = {
 	.addr = DISP_REG_OVL_ADDR_MT8173,
 	.gmc_bits = 8,
+	/* LK leaves DATAPATH_CON bit 0 set and OVL_RST clears it. */
+	.smi_id_en = true,
 	.layer_nr = 4,
 	.fmt_rgb565_is_0 = true,
 	.formats = mt8173_formats,

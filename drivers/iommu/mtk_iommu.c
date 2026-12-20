@@ -34,6 +34,8 @@
 
 #include <dt-bindings/memory/mtk-memory-port.h>
 
+#include "dma-iommu.h"
+
 #define REG_MMU_PT_BASE_ADDR			0x000
 
 #define REG_MMU_INVALIDATE			0x020
@@ -609,6 +611,9 @@ static int mtk_iommu_config(struct mtk_iommu_data *data, struct device *dev,
 			larb_mmu->mmu |= portid_msk;
 		else
 			larb_mmu->mmu &= ~portid_msk;
+		/* A larb already on never reruns its resume: push the bits now. */
+		if (larb_mmu->dev)
+			mtk_smi_larb_sync_ports(larb_mmu->dev);
 	} else if (MTK_IOMMU_IS_TYPE(data->plat_data, MTK_IOMMU_TYPE_INFRA)) {
 		if (MTK_IOMMU_HAS_FLAG(data->plat_data, CFG_IFA_MASTER_IN_ATF)) {
 			arm_smccc_smc(MTK_SIP_KERNEL_IOMMU_CONTROL,
@@ -688,6 +693,33 @@ update_iova_region:
 	return 0;
 }
 
+/* Finalise the domain on the device's bank, once, for the first device. */
+static int mtk_iommu_domain_prepare(struct mtk_iommu_domain *dom, struct device *dev)
+{
+	struct mtk_iommu_data *data = dev_iommu_priv_get(dev), *frstdata;
+	unsigned int bankid;
+	int ret = 0, region_id;
+
+	region_id = mtk_iommu_get_iova_region_id(dev, data->plat_data);
+	if (region_id < 0)
+		return region_id;
+
+	bankid = mtk_iommu_get_bank_id(dev, data->plat_data);
+	mutex_lock(&dom->mutex);
+	if (!dom->bank) {
+		/* Data is in the frstdata in sharing pgtable case. */
+		frstdata = mtk_iommu_get_frst_data(data->hw_list);
+
+		mutex_lock(&frstdata->mutex);
+		ret = mtk_iommu_domain_finalise(dom, frstdata, region_id);
+		mutex_unlock(&frstdata->mutex);
+		if (!ret)
+			dom->bank = &data->bank[bankid];
+	}
+	mutex_unlock(&dom->mutex);
+	return ret;
+}
+
 static struct iommu_domain *mtk_iommu_domain_alloc_paging(struct device *dev)
 {
 	struct mtk_iommu_domain *dom;
@@ -696,6 +728,12 @@ static struct iommu_domain *mtk_iommu_domain_alloc_paging(struct device *dev)
 	if (!dom)
 		return NULL;
 	mutex_init(&dom->mutex);
+
+	/* Ready to map at once: direct mappings are made before the first attach. */
+	if (dev && dev_iommu_priv_get(dev) && mtk_iommu_domain_prepare(dom, dev)) {
+		kfree(dom);
+		return NULL;
+	}
 
 	return &dom->domain;
 }
@@ -708,9 +746,8 @@ static void mtk_iommu_domain_free(struct iommu_domain *domain)
 static int mtk_iommu_attach_device(struct iommu_domain *domain,
 				   struct device *dev)
 {
-	struct mtk_iommu_data *data = dev_iommu_priv_get(dev), *frstdata;
+	struct mtk_iommu_data *data = dev_iommu_priv_get(dev);
 	struct mtk_iommu_domain *dom = to_mtk_domain(domain);
-	struct list_head *hw_list = data->hw_list;
 	struct device *m4udev = data->dev;
 	struct mtk_iommu_bank_data *bank;
 	unsigned int bankid;
@@ -720,22 +757,10 @@ static int mtk_iommu_attach_device(struct iommu_domain *domain,
 	if (region_id < 0)
 		return region_id;
 
+	ret = mtk_iommu_domain_prepare(dom, dev);
+	if (ret)
+		return ret;
 	bankid = mtk_iommu_get_bank_id(dev, data->plat_data);
-	mutex_lock(&dom->mutex);
-	if (!dom->bank) {
-		/* Data is in the frstdata in sharing pgtable case. */
-		frstdata = mtk_iommu_get_frst_data(hw_list);
-
-		mutex_lock(&frstdata->mutex);
-		ret = mtk_iommu_domain_finalise(dom, frstdata, region_id);
-		mutex_unlock(&frstdata->mutex);
-		if (ret) {
-			mutex_unlock(&dom->mutex);
-			return ret;
-		}
-		dom->bank = &data->bank[bankid];
-	}
-	mutex_unlock(&dom->mutex);
 
 	mutex_lock(&data->mutex);
 	bank = &data->bank[bankid];
@@ -990,6 +1015,8 @@ static void mtk_iommu_get_resv_regions(struct device *dev,
 	const struct mtk_iommu_iova_region *resv, *curdom;
 	struct iommu_resv_region *region;
 	int prot = IOMMU_WRITE | IOMMU_READ;
+
+	iommu_dma_get_resv_regions(dev, head);
 
 	if ((int)regionid < 0)
 		return;
@@ -1249,6 +1276,11 @@ err_larbdev_put:
 	return ret;
 }
 
+static void mtk_iommu_bclk_disable(void *clk)
+{
+	clk_disable_unprepare(clk);
+}
+
 static int mtk_iommu_probe(struct platform_device *pdev)
 {
 	struct mtk_iommu_data   *data;
@@ -1372,6 +1404,20 @@ static int mtk_iommu_probe(struct platform_device *pdev)
 			ret = PTR_ERR(data->pericfg);
 			goto out_runtime_disable;
 		}
+	}
+
+	/*
+	 * Keep MT8173 M4U bclk enabled only after dts_parse succeeds (no more
+	 * -EPROBE_DEFER rollback) so attach pm_runtime_put never gates off
+	 * CLK_INFRA_M4U while LK's OVL0 is still scanning out.
+	 */
+	if (data->bclk && data->plat_data->m4u_plat == M4U_MT8173) {
+		ret = clk_prepare_enable(data->bclk);
+		if (ret)
+			goto out_runtime_disable;
+		ret = devm_add_action_or_reset(dev, mtk_iommu_bclk_disable, data->bclk);
+		if (ret)
+			goto out_runtime_disable;
 	}
 
 	platform_set_drvdata(pdev, data);

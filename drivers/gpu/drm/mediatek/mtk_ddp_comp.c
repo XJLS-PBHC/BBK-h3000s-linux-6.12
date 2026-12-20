@@ -58,7 +58,11 @@
 #define DISP_REG_POSTMASK_SIZE			0x0030
 
 #define DISP_REG_UFO_START			0x0000
+#define DISP_REG_UFO_FRAME_WIDTH	0x0050
+#define DISP_REG_UFO_FRAME_HEIGHT	0x0054
+#define UFO_START				BIT(0)
 #define UFO_BYPASS				BIT(2)
+#define UFO_LR_EN				BIT(3)
 
 struct mtk_ddp_comp_dev {
 	struct clk *clk;
@@ -261,11 +265,39 @@ static void mtk_postmask_stop(struct device *dev)
 	writel_relaxed(0x0, priv->regs + DISP_REG_POSTMASK_EN);
 }
 
+static void mtk_ufoe_config(struct device *dev, unsigned int w,
+			    unsigned int h, unsigned int vrefresh,
+			    unsigned int bpc, struct cmdq_pkt *cmdq_pkt)
+{
+	struct mtk_ddp_comp_dev *priv = dev_get_drvdata(dev);
+
+	if (!of_property_read_bool(dev->of_node, "mediatek,ufoe-lr-mode"))
+		return;
+
+	mtk_ddp_write(cmdq_pkt, w, &priv->cmdq_reg, priv->regs,
+		      DISP_REG_UFO_FRAME_WIDTH);
+	mtk_ddp_write(cmdq_pkt, h, &priv->cmdq_reg, priv->regs,
+		      DISP_REG_UFO_FRAME_HEIGHT);
+	mtk_ddp_write(cmdq_pkt, UFO_LR_EN, &priv->cmdq_reg, priv->regs,
+		      DISP_REG_UFO_START);
+}
+
 static void mtk_ufoe_start(struct device *dev)
 {
 	struct mtk_ddp_comp_dev *priv = dev_get_drvdata(dev);
 
-	writel(UFO_BYPASS, priv->regs + DISP_REG_UFO_START);
+	if (of_property_read_bool(dev->of_node, "mediatek,ufoe-lr-mode"))
+		writel(UFO_START | UFO_LR_EN, priv->regs + DISP_REG_UFO_START);
+	else
+		writel(UFO_BYPASS, priv->regs + DISP_REG_UFO_START);
+}
+
+static void mtk_ufoe_stop(struct device *dev)
+{
+	struct mtk_ddp_comp_dev *priv = dev_get_drvdata(dev);
+
+	if (of_property_read_bool(dev->of_node, "mediatek,ufoe-lr-mode"))
+		writel(UFO_LR_EN, priv->regs + DISP_REG_UFO_START);
 }
 
 static const struct mtk_ddp_comp_funcs ddp_aal = {
@@ -396,7 +428,9 @@ static const struct mtk_ddp_comp_funcs ddp_rdma = {
 static const struct mtk_ddp_comp_funcs ddp_ufoe = {
 	.clk_enable = mtk_ddp_clk_enable,
 	.clk_disable = mtk_ddp_clk_disable,
+	.config = mtk_ufoe_config,
 	.start = mtk_ufoe_start,
+	.stop = mtk_ufoe_stop,
 };
 
 static const struct mtk_ddp_comp_funcs ddp_ovl_adaptor = {

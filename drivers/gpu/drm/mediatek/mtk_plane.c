@@ -8,15 +8,17 @@
 #include <drm/drm_atomic_helper.h>
 #include <drm/drm_atomic_uapi.h>
 #include <drm/drm_blend.h>
+#include <drm/drm_fb_helper.h>
 #include <drm/drm_fourcc.h>
 #include <drm/drm_framebuffer.h>
 #include <drm/drm_gem_atomic_helper.h>
+#include <drm/drm_gem_dma_helper.h>
+#include <drm/drm_print.h>
 #include <linux/align.h>
 
 #include "mtk_crtc.h"
 #include "mtk_ddp_comp.h"
 #include "mtk_drm_drv.h"
-#include "mtk_gem.h"
 #include "mtk_plane.h"
 
 static const u64 modifiers[] = {
@@ -112,8 +114,8 @@ static void mtk_plane_update_new_state(struct drm_plane_state *new_state,
 				       struct mtk_plane_state *mtk_plane_state)
 {
 	struct drm_framebuffer *fb = new_state->fb;
+	struct drm_gem_dma_object *dma_obj;
 	struct drm_gem_object *gem;
-	struct mtk_gem_obj *mtk_gem;
 	unsigned int pitch, format;
 	u64 modifier;
 	dma_addr_t addr;
@@ -122,8 +124,8 @@ static void mtk_plane_update_new_state(struct drm_plane_state *new_state,
 	int offset;
 
 	gem = fb->obj[0];
-	mtk_gem = to_mtk_gem_obj(gem);
-	addr = mtk_gem->dma_addr;
+	dma_obj = to_drm_gem_dma_obj(gem);
+	addr = dma_obj->dma_addr;
 	pitch = fb->pitches[0];
 	format = fb->format->format;
 	modifier = fb->modifier;
@@ -188,6 +190,24 @@ static void mtk_plane_update_new_state(struct drm_plane_state *new_state,
 	mtk_plane_state->pending.height = drm_rect_height(&new_state->dst);
 	mtk_plane_state->pending.rotation = new_state->rotation;
 	mtk_plane_state->pending.color_encoding = new_state->color_encoding;
+
+	/* A bridge may run the pipeline narrower than the mode: stay inside it. */
+	if (new_state->crtc && new_state->crtc->state) {
+		unsigned int hw_w = new_state->crtc->state->adjusted_mode.hdisplay;
+		struct mtk_plane_pending_state *p = &mtk_plane_state->pending;
+
+		if (p->x >= hw_w)
+			p->enable = false;
+		else if (p->x + p->width > hw_w)
+			p->width = hw_w - p->x;
+
+		/* The kernel console is RGB: in a packed 4:2:0 mode leave the background. */
+		if (new_state->crtc->state->adjusted_mode.clock * 2 ==
+		    new_state->crtc->state->mode.clock &&
+		    new_state->plane->dev->fb_helper &&
+		    fb == new_state->plane->dev->fb_helper->fb)
+			p->enable = false;
+	}
 }
 
 static void mtk_plane_atomic_async_update(struct drm_plane *plane,

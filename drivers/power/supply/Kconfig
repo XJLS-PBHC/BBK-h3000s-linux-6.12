@@ -235,6 +235,14 @@ config BATTERY_WM97XX
 	help
 	  Say Y to enable support for battery measured by WM97xx aux port.
 
+config BATTERY_MT6397_FGADC
+	tristate "MediaTek MT6397 PMIC coulomb counter"
+	depends on MFD_MT6397
+	help
+	  Say Y here to enable the hardware coulomb counter inside the
+	  MediaTek MT6397 PMIC. It reports battery current and accumulated
+	  charge for a board fuel gauge to consume.
+
 config BATTERY_SBS
 	tristate "SBS Compliant gas gauge"
 	depends on I2C

@@ -78,6 +78,15 @@ config DRM_PANEL_BOE_TH101MB31UIG002_28A
 	  resolution and uses 24 bit RGB per pixel. It provides a MIPI DSI
 	  interface to the host and has a built-in LED backlight.
 
+config DRM_PANEL_BOE_NT35523
+	tristate "BOE NT35523 dual-DSI panel (H3000S)"
+	depends on OF
+	depends on DRM_MIPI_DSI
+	depends on BACKLIGHT_CLASS_DEVICE
+	help
+	  Say Y here to support the BOE NT35523 1536x2048 dual-DSI panel
+	  used on the BBK/EEBBK S3 Pro (H3000S) tablet.
+
 config DRM_PANEL_BOE_TV101WUM_NL6
 	tristate "BOE TV101WUM and AUO KD101N80 45NA 1200x1920 panel"
 	depends on OF

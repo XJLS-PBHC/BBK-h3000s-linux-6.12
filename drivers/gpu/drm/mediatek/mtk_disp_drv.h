@@ -77,6 +77,7 @@ enum drm_mode_status mtk_merge_mode_valid(struct device *dev,
 					  const struct drm_display_mode *mode);
 
 void mtk_ovl_bgclr_in_on(struct device *dev);
+void mtk_ovl_set_bgclr(struct device *dev, u32 argb);
 void mtk_ovl_bgclr_in_off(struct device *dev);
 void mtk_ovl_bypass_shadow(struct device *dev);
 int mtk_ovl_clk_enable(struct device *dev);
@@ -96,6 +97,7 @@ void mtk_ovl_layer_off(struct device *dev, unsigned int idx,
 		       struct cmdq_pkt *cmdq_pkt);
 void mtk_ovl_start(struct device *dev);
 void mtk_ovl_stop(struct device *dev);
+void mtk_ovl_quiesce_bootloader(struct device *dev);
 unsigned int mtk_ovl_supported_rotations(struct device *dev);
 void mtk_ovl_register_vblank_cb(struct device *dev,
 				void (*vblank_cb)(void *),
@@ -151,6 +153,7 @@ void mtk_rdma_layer_config(struct device *dev, unsigned int idx,
 			   struct cmdq_pkt *cmdq_pkt);
 void mtk_rdma_start(struct device *dev);
 void mtk_rdma_stop(struct device *dev);
+void mtk_rdma_quiesce_bootloader(struct device *dev);
 void mtk_rdma_register_vblank_cb(struct device *dev,
 				 void (*vblank_cb)(void *),
 				 void *vblank_cb_data);

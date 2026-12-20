@@ -21,6 +21,7 @@
 
 #include "mtk_crtc.h"
 #include "mtk_ddp_comp.h"
+#include "mtk_disp_drv.h"
 #include "mtk_drm_drv.h"
 #include "mtk_gem.h"
 #include "mtk_plane.h"
@@ -59,6 +60,7 @@ struct mtk_crtc {
 #endif
 
 	struct device			*mmsys_dev;
+	struct mtk_drm_private		*mmsys_priv;
 	struct device			*dma_dev;
 	struct mtk_mutex		*mutex;
 	unsigned int			ddp_comp_nr;
@@ -143,6 +145,10 @@ static void mtk_crtc_destroy(struct drm_crtc *crtc)
 		struct mtk_ddp_comp *comp;
 
 		comp = mtk_crtc->ddp_comp[i];
+		/* The connector route slot is empty until the first enable */
+		if (!comp)
+			continue;
+
 		mtk_ddp_comp_unregister_vblank_cb(comp);
 	}
 
@@ -153,10 +159,10 @@ static void mtk_crtc_reset(struct drm_crtc *crtc)
 {
 	struct mtk_crtc_state *state;
 
-	if (crtc->state)
+	if (crtc->state) {
 		__drm_atomic_helper_crtc_destroy_state(crtc->state);
-
-	kfree(to_mtk_crtc_state(crtc->state));
+		kfree(to_mtk_crtc_state(crtc->state));
+	}
 	crtc->state = NULL;
 
 	state = kzalloc(sizeof(*state), GFP_KERNEL);
@@ -215,9 +221,10 @@ static void mtk_crtc_mode_set_nofb(struct drm_crtc *crtc)
 {
 	struct mtk_crtc_state *state = to_mtk_crtc_state(crtc->state);
 
-	state->pending_width = crtc->mode.hdisplay;
-	state->pending_height = crtc->mode.vdisplay;
-	state->pending_vrefresh = drm_mode_vrefresh(&crtc->mode);
+	/* The adjusted mode: a bridge may run the pipeline narrower than the sink's mode. */
+	state->pending_width = crtc->state->adjusted_mode.hdisplay;
+	state->pending_height = crtc->state->adjusted_mode.vdisplay;
+	state->pending_vrefresh = drm_mode_vrefresh(&crtc->state->adjusted_mode);
 	wmb();	/* Make sure the above parameters are set before update */
 	state->pending_config = true;
 }
@@ -325,6 +332,8 @@ static void ddp_cmdq_cb(struct mbox_client *cl, void *mssg)
 ddp_cmdq_cb_out:
 
 	if (mtk_crtc->pending_needs_vblank) {
+		/* This frame's vblank irq may not have run: stamp the event with it. */
+		drm_crtc_handle_vblank(&mtk_crtc->base);
 		mtk_crtc_finish_page_flip(mtk_crtc);
 		mtk_crtc->pending_needs_vblank = false;
 	}
@@ -335,6 +344,22 @@ ddp_cmdq_cb_out:
 	wake_up(&mtk_crtc->cb_blocking_queue);
 }
 #endif
+
+/*
+ * A pipeline run at half the mode's columns carries packed YCbCr 4:2:0: its
+ * background must be black in that layout (bytes Y 16, C 128, Y 16).
+ */
+static void mtk_crtc_set_bgclr(struct mtk_crtc *mtk_crtc)
+{
+	struct drm_crtc_state *st = mtk_crtc->base.state;
+	struct mtk_ddp_comp *comp = mtk_crtc->ddp_comp[0];
+	bool halved;
+
+	if (!st || (comp->id != DDP_COMPONENT_OVL0 && comp->id != DDP_COMPONENT_OVL1))
+		return;
+	halved = st->adjusted_mode.clock * 2 == st->mode.clock;
+	mtk_ovl_set_bgclr(comp->dev, halved ? 0xff108010 : 0);
+}
 
 static int mtk_crtc_ddp_hw_init(struct mtk_crtc *mtk_crtc)
 {
@@ -400,6 +425,7 @@ static int mtk_crtc_ddp_hw_init(struct mtk_crtc *mtk_crtc)
 		mtk_mutex_add_comp(mtk_crtc->mutex, mtk_crtc->ddp_comp[i]->id);
 	mtk_mutex_enable(mtk_crtc->mutex);
 
+	mtk_crtc_set_bgclr(mtk_crtc);
 	for (i = 0; i < mtk_crtc->ddp_comp_nr; i++) {
 		struct mtk_ddp_comp *comp = mtk_crtc->ddp_comp[i];
 
@@ -494,6 +520,7 @@ static void mtk_crtc_ddp_config(struct drm_crtc *crtc,
 	 * queue update module registers on vblank.
 	 */
 	if (state->pending_config) {
+		mtk_crtc_set_bgclr(mtk_crtc);
 		mtk_ddp_comp_config(comp, state->pending_width,
 				    state->pending_height,
 				    state->pending_vrefresh, 0,
@@ -688,17 +715,11 @@ static void mtk_crtc_update_output(struct drm_crtc *crtc,
 	struct mtk_drm_private *priv;
 	unsigned int encoder_mask = crtc_state->encoder_mask;
 
-	if (!crtc_state->connectors_changed)
-		return;
-
 	if (!mtk_crtc->num_conn_routes)
 		return;
 
-	priv = ((struct mtk_drm_private *)crtc->dev->dev_private)->all_drm_private[crtc_index];
+	priv = mtk_crtc->mmsys_priv;
 	dev = priv->dev;
-
-	dev_dbg(dev, "connector change:%d, encoder mask:0x%x for crtc:%d\n",
-		crtc_state->connectors_changed, encoder_mask, crtc_index);
 
 	for (i = 0; i < mtk_crtc->num_conn_routes; i++) {
 		unsigned int comp_id = mtk_crtc->conn_routes[i].route_ddp;
@@ -779,6 +800,21 @@ static void mtk_crtc_atomic_enable(struct drm_crtc *crtc,
 
 	DRM_DEBUG_DRIVER("%s %d\n", __func__, crtc->base.id);
 
+	{
+		int idx;
+
+		for (idx = 0; idx < mtk_crtc->ddp_comp_nr; idx++) {
+			struct mtk_ddp_comp *c = mtk_crtc->ddp_comp[idx];
+
+			if (c->id == DDP_COMPONENT_OVL0 || c->id == DDP_COMPONENT_OVL1)
+				mtk_ovl_quiesce_bootloader(c->dev);
+			else if (c->id == DDP_COMPONENT_RDMA0 ||
+				 c->id == DDP_COMPONENT_RDMA1 ||
+				 c->id == DDP_COMPONENT_RDMA2)
+				mtk_rdma_quiesce_bootloader(c->dev);
+		}
+	}
+
 	ret = mtk_ddp_comp_power_on(comp);
 	if (ret < 0) {
 		DRM_DEV_ERROR(comp->dev, "Failed to enable power domain: %d\n", ret);
@@ -837,6 +873,17 @@ static void mtk_crtc_atomic_disable(struct drm_crtc *crtc,
 	mtk_crtc->enabled = false;
 }
 
+static int mtk_crtc_atomic_check(struct drm_crtc *crtc, struct drm_atomic_state *state)
+{
+	struct drm_crtc_state *crtc_state = drm_atomic_get_new_crtc_state(state, crtc);
+	struct drm_property_blob *gamma_lut = crtc_state->gamma_lut;
+
+	if (gamma_lut && drm_color_lut_size(gamma_lut) != crtc->gamma_size)
+		return -EINVAL;
+
+	return 0;
+}
+
 static void mtk_crtc_atomic_begin(struct drm_crtc *crtc,
 				  struct drm_atomic_state *state)
 {
@@ -890,6 +937,7 @@ static const struct drm_crtc_helper_funcs mtk_crtc_helper_funcs = {
 	.mode_fixup	= mtk_crtc_mode_fixup,
 	.mode_set_nofb	= mtk_crtc_mode_set_nofb,
 	.mode_valid	= mtk_crtc_mode_valid,
+	.atomic_check	= mtk_crtc_atomic_check,
 	.atomic_begin	= mtk_crtc_atomic_begin,
 	.atomic_flush	= mtk_crtc_atomic_flush,
 	.atomic_enable	= mtk_crtc_atomic_enable,
@@ -1047,6 +1095,7 @@ int mtk_crtc_create(struct drm_device *drm_dev, const unsigned int *path,
 		return -ENOMEM;
 
 	mtk_crtc->mmsys_dev = priv->mmsys_dev;
+	mtk_crtc->mmsys_priv = priv;
 	mtk_crtc->ddp_comp_nr = path_len;
 	mtk_crtc->ddp_comp = devm_kcalloc(dev,
 					  mtk_crtc->ddp_comp_nr + (conn_routes ? 1 : 0),
