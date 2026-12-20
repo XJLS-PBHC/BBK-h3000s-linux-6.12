@@ -97,6 +97,7 @@ void mtk_ovl_layer_off(struct device *dev, unsigned int idx,
 		       struct cmdq_pkt *cmdq_pkt);
 void mtk_ovl_start(struct device *dev);
 void mtk_ovl_stop(struct device *dev);
+void mtk_ovl_quiesce_bootloader(struct device *dev);
 unsigned int mtk_ovl_supported_rotations(struct device *dev);
 void mtk_ovl_register_vblank_cb(struct device *dev,
 				void (*vblank_cb)(void *),
@@ -152,6 +153,7 @@ void mtk_rdma_layer_config(struct device *dev, unsigned int idx,
 			   struct cmdq_pkt *cmdq_pkt);
 void mtk_rdma_start(struct device *dev);
 void mtk_rdma_stop(struct device *dev);
+void mtk_rdma_quiesce_bootloader(struct device *dev);
 void mtk_rdma_register_vblank_cb(struct device *dev,
 				 void (*vblank_cb)(void *),
 				 void *vblank_cb_data);

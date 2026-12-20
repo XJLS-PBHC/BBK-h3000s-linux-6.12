@@ -87,6 +87,16 @@ config DRM_PANEL_BOE_TV101WUM_NL6
 	  Say Y here if you want to support for BOE TV101WUM and AUO KD101N80
 	  45NA WUXGA PANEL DSI Video Mode panel
 
+config DRM_PANEL_BOE_NT35523
+	tristate "BOE NT35523 1536x2048 dual-DSI video mode panel"
+	depends on OF
+	depends on DRM_MIPI_DSI
+	depends on BACKLIGHT_CLASS_DEVICE
+	help
+	  Say Y here if you want to enable support for the BOE NT35523
+	  1536x2048 dual-DSI video mode panel found on the BBK S3 Pro
+	  (H3000S / MT8176).
+
 config DRM_PANEL_BOE_TV101WUM_LL2
 	tristate "BOE TV101WUM LL2 1200x1920 panel"
 	depends on OF

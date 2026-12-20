@@ -12,3 +12,4 @@ obj-$(CONFIG_MTK_SVS) += mtk-svs.o
 obj-$(CONFIG_MTK_SOCINFO) += mtk-socinfo.o
 obj-$(CONFIG_MTK_LK_BOOTMODE) += mtk-lk-bootmode.o
 obj-$(CONFIG_ARCH_MEDIATEK) += mtk-ramlog.o
+obj-$(CONFIG_ARCH_MEDIATEK) += mt8173-cpu-psci.o

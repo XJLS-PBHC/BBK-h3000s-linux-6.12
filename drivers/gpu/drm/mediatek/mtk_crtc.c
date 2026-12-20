@@ -800,6 +800,21 @@ static void mtk_crtc_atomic_enable(struct drm_crtc *crtc,
 
 	DRM_DEBUG_DRIVER("%s %d\n", __func__, crtc->base.id);
 
+	{
+		int idx;
+
+		for (idx = 0; idx < mtk_crtc->ddp_comp_nr; idx++) {
+			struct mtk_ddp_comp *c = mtk_crtc->ddp_comp[idx];
+
+			if (c->id == DDP_COMPONENT_OVL0 || c->id == DDP_COMPONENT_OVL1)
+				mtk_ovl_quiesce_bootloader(c->dev);
+			else if (c->id == DDP_COMPONENT_RDMA0 ||
+				 c->id == DDP_COMPONENT_RDMA1 ||
+				 c->id == DDP_COMPONENT_RDMA2)
+				mtk_rdma_quiesce_bootloader(c->dev);
+		}
+	}
+
 	ret = mtk_ddp_comp_power_on(comp);
 	if (ret < 0) {
 		DRM_DEV_ERROR(comp->dev, "Failed to enable power domain: %d\n", ret);

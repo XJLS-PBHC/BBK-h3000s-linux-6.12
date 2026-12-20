@@ -6,6 +6,7 @@
 #include <drm/drm_fourcc.h>
 
 #include <linux/clk.h>
+#include <linux/iopoll.h>
 #include <linux/component.h>
 #include <linux/module.h>
 #include <linux/of.h>
@@ -174,6 +175,38 @@ void mtk_rdma_start(struct device *dev)
 {
 	rdma_update_bits(dev, DISP_REG_RDMA_GLOBAL_CON, RDMA_ENGINE_EN,
 			 RDMA_ENGINE_EN);
+}
+
+void mtk_rdma_quiesce_bootloader(struct device *dev)
+{
+	struct mtk_disp_rdma *rdma = dev_get_drvdata(dev);
+	u32 con, pre, val = 0;
+	int r1, r2;
+
+	if (clk_prepare_enable(rdma->clk))
+		return;
+
+	pre = readl(rdma->regs + DISP_REG_RDMA_GLOBAL_CON);
+	if (!(pre & RDMA_ENGINE_EN))
+		goto out_clk;
+
+	writel(0, rdma->regs + DISP_REG_RDMA_INT_ENABLE);
+	writel(0, rdma->regs + DISP_REG_RDMA_INT_STATUS);
+	con = pre & ~RDMA_ENGINE_EN;
+	writel(con, rdma->regs + DISP_REG_RDMA_GLOBAL_CON);
+
+	writel(con | BIT(4), rdma->regs + DISP_REG_RDMA_GLOBAL_CON);
+	r1 = readl_poll_timeout_atomic(rdma->regs + DISP_REG_RDMA_GLOBAL_CON,
+				       val, (val & 0x700) != 0x100, 10, 10000);
+	writel(con, rdma->regs + DISP_REG_RDMA_GLOBAL_CON);
+	r2 = readl_poll_timeout_atomic(rdma->regs + DISP_REG_RDMA_GLOBAL_CON,
+				       val, (val & 0x700) == 0x100, 10, 10000);
+
+	dev_info(dev, "quiesced LK RDMA: pre=%#x post=%#x ret=%d/%d\n",
+		 pre, val, r1, r2);
+
+out_clk:
+	clk_disable_unprepare(rdma->clk);
 }
 
 void mtk_rdma_stop(struct device *dev)

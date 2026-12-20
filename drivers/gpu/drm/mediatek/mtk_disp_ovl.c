@@ -8,6 +8,7 @@
 #include <drm/drm_framebuffer.h>
 
 #include <linux/clk.h>
+#include <linux/iopoll.h>
 #include <linux/component.h>
 #include <linux/module.h>
 #include <linux/of.h>
@@ -42,6 +43,9 @@
 #define DISP_REG_OVL_RDMA_CTRL(n)		(0x00c0 + 0x20 * (n))
 #define DISP_REG_OVL_RDMA_GMC(n)		(0x00c8 + 0x20 * (n))
 #define DISP_REG_OVL_ADDR_MT2701		0x0040
+#define DISP_REG_OVL_FLOW_CTRL_DBG		0x0240
+#define OVL_IDLE				BIT(0)
+#define DISP_REG_OVL_RDMA_DBG(n)		(0x024c + 4 * (n))
 #define DISP_REG_OVL_CLRFMT_EXT			0x02d0
 #define OVL_CON_CLRFMT_BIT_DEPTH_MASK(n)		(GENMASK(1, 0) << (4 * (n)))
 #define OVL_CON_CLRFMT_BIT_DEPTH(depth, n)		((depth) << (4 * (n)))
@@ -278,6 +282,67 @@ void mtk_ovl_start(struct device *dev)
 		writel_relaxed(reg, ovl->regs + DISP_REG_OVL_DATAPATH_CON);
 	}
 	writel_relaxed(0x1, ovl->regs + DISP_REG_OVL_EN);
+}
+
+void mtk_ovl_quiesce_bootloader(struct device *dev)
+{
+	struct mtk_disp_ovl *ovl = dev_get_drvdata(dev);
+	u32 en, src, flow, rdma2, sta = 0, val = 0;
+	unsigned int i;
+	int ret_vb, ret, ret_rst;
+
+	if (clk_prepare_enable(ovl->clk))
+		return;
+
+	en = readl(ovl->regs + DISP_REG_OVL_EN);
+	src = readl(ovl->regs + DISP_REG_OVL_SRC_CON);
+	if (!(en & 1) && !src)
+		goto out_clk;
+
+	flow = readl(ovl->regs + DISP_REG_OVL_FLOW_CTRL_DBG);
+	rdma2 = readl(ovl->regs + DISP_REG_OVL_RDMA_DBG(2));
+
+	/*
+	 * Wait for current LK frame to finish (VBLANK / FME_CPL or idle/wait_SOF
+	 * with no active SMI burst) BEFORE disabling OVL_EN, and never clear
+	 * SRC_CON / RDMA_CTRL mid-burst or RDMA2 locks up in s_w_rst (0x200).
+	 */
+	writel(0, ovl->regs + DISP_REG_OVL_INTEN);
+	writel(0, ovl->regs + DISP_REG_OVL_INTSTA);
+	ret_vb = readl_poll_timeout_atomic(ovl->regs + DISP_REG_OVL_FLOW_CTRL_DBG,
+		val,
+		((val & 0x3ff) <= 0x2 ||
+		 (readl(ovl->regs + DISP_REG_OVL_INTSTA) & OVL_FME_CPL_INT)) &&
+		!(readl(ovl->regs + DISP_REG_OVL_RDMA_DBG(2)) & BIT(30)) &&
+		!(readl(ovl->regs + DISP_REG_OVL_RDMA_DBG(3)) & BIT(30)),
+		50, 50000);
+	sta = readl(ovl->regs + DISP_REG_OVL_INTSTA);
+
+	writel(0, ovl->regs + DISP_REG_OVL_EN);
+	ret = readl_poll_timeout_atomic(ovl->regs + DISP_REG_OVL_FLOW_CTRL_DBG,
+					val, val & OVL_IDLE, 50, 50000);
+
+	writel(0, ovl->regs + DISP_REG_OVL_INTSTA);
+	writel(0, ovl->regs + DISP_REG_OVL_SRC_CON);
+	for (i = 0; i < ovl->data->layer_nr; i++)
+		writel(0, ovl->regs + DISP_REG_OVL_RDMA_CTRL(i));
+
+	writel(1, ovl->regs + DISP_REG_OVL_RST);
+	writel(0, ovl->regs + DISP_REG_OVL_RST);
+	ret_rst = readl_poll_timeout_atomic(ovl->regs + DISP_REG_OVL_FLOW_CTRL_DBG,
+					    val, val & OVL_IDLE, 50, 20000);
+
+	for (i = 0; i < ovl->data->layer_nr; i++) {
+		writel(0, ovl->regs + DISP_REG_OVL_CON(i));
+		writel(0, ovl->regs + DISP_REG_OVL_ADDR(ovl, i));
+	}
+
+	dev_info(dev, "quiesced LK OVL: pre(en=%#x src=%#x flow=%#x rdma2=%#x) vb=%d(sta=%#x) post(flow=%#x rdma2=%#x ret=%d/%d)\n",
+		 en, src, flow, rdma2, ret_vb, sta, val,
+		 readl(ovl->regs + DISP_REG_OVL_RDMA_DBG(2)), ret, ret_rst);
+
+out_clk:
+	clk_disable_unprepare(ovl->clk);
 }
 
 void mtk_ovl_stop(struct device *dev)

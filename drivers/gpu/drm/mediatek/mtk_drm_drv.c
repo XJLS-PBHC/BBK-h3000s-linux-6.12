@@ -1009,9 +1009,11 @@ static void mtk_drm_remove(struct platform_device *pdev)
 
 static void mtk_drm_shutdown(struct platform_device *pdev)
 {
-	struct mtk_drm_private *private = platform_get_drvdata(pdev);
-
-	drm_atomic_helper_shutdown(private->drm);
+	/*
+	 * Skip display pipeline teardown on reboot/shutdown: 3.18 H3000S analysis
+	 * proved the NT35523 video state machine locks up black after display
+	 * teardown/reinit.  Keep the pipeline intact for LK handoff.
+	 */
 }
 
 static int mtk_drm_sys_prepare(struct device *dev)

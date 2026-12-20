@@ -123,7 +123,7 @@
 		device_type = "cpu";
 		compatible = "arm,cortex-a53";
 		reg = <0x002>;
-		enable-method = "psci";
+		enable-method = "mt-psci";
 		#cooling-cells = <2>;
 		dynamic-power-coefficient = <263>;
 		clocks = <&infracfg CLK_INFRA_CA53SEL>,
@@ -139,7 +139,7 @@
 		device_type = "cpu";
 		compatible = "arm,cortex-a53";
 		reg = <0x003>;
-		enable-method = "psci";
+		enable-method = "mt-psci";
 		#cooling-cells = <2>;
 		dynamic-power-coefficient = <263>;
 		clocks = <&infracfg CLK_INFRA_CA53SEL>,
@@ -167,24 +167,28 @@
 };
 
 &cpu0 {
+	enable-method = "mt-psci";
 	/delete-property/ cpu-idle-states;
 	proc-supply = <&mt6397_vpca15_reg>;
 	sram-supply = <&mt6397_vsramca15_reg>;
 };
 
 &cpu1 {
+	enable-method = "mt-psci";
 	/delete-property/ cpu-idle-states;
 	proc-supply = <&mt6397_vpca15_reg>;
 	sram-supply = <&mt6397_vsramca15_reg>;
 };
 
 &cpu2 {
+	enable-method = "mt-psci";
 	/delete-property/ cpu-idle-states;
 	proc-supply = <&da9212_vcpu_reg>;
 	sram-supply = <&mt6397_vsramca7_reg>;
 };
 
 &cpu3 {
+	enable-method = "mt-psci";
 	/delete-property/ cpu-idle-states;
 	proc-supply = <&da9212_vcpu_reg>;
 	sram-supply = <&mt6397_vsramca7_reg>;
@@ -452,7 +456,7 @@
 				regulator-always-on;
 			};
 
-			mt6397_vio18_reg: ldo_vio18 {
+			mt6397_vio18_reg: buck_vio18 {
 				regulator-name = "vio18";
 				regulator-min-microvolt = <1800000>;
 				regulator-max-microvolt = <1800000>;
@@ -575,5 +579,138 @@
 			pinmux = <MT8173_PIN_68_MSDC0_RST___FUNC_MSDC0_RSTB>;
 			bias-pull-up;
 		};
+	};
+};
+
+/* Include MT8176 extra A53 cores in cluster0 thermal cooling */
+&cpu_thermal {
+	cooling-maps {
+		map0 {
+			cooling-device = <&cpu0 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
+					 <&cpu1 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
+					 <&cpu4 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
+					 <&cpu5 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+		};
+	};
+};
+
+/* ------------------------------------------------------------------ */
+/* Display: DSI0 + DSI1 dual-DSI BOE NT35523 1536x2048 panel          */
+/* ------------------------------------------------------------------ */
+
+/ {
+	backlight: backlight {
+		compatible = "pwm-backlight";
+		pwms = <&pwm0 0 1000000>;
+		brightness-levels = <0 255>;
+		num-interpolated-steps = <255>;
+		default-brightness-level = <128>;
+		enable-gpios = <&pio6397 14 GPIO_ACTIVE_HIGH>;
+	};
+};
+
+&pio {
+	disp_pwm0_pins: disp-pwm0-pins {
+		pins {
+			pinmux = <MT8173_PIN_87_DISP_PWM0__FUNC_DISP_PWM0>;
+		};
+	};
+
+	/*
+	 * LK's panel pin setup.  The Linux NT35523 panel driver intentionally
+	 * does not reference this group; it must not reprogram the LK-owned
+	 * ENP/ENN/RST/LCD-ID pins.
+	 */
+	lcm_pins: lcm-pins {
+		pins_id {
+			pinmux = <MT8173_PIN_89_SRCLKENAI2__FUNC_GPIO89>;
+			input-enable;
+			bias-disable;
+		};
+		pins_enp {
+			pinmux = <MT8173_PIN_96_URXD1__FUNC_GPIO96>;
+			output-low;
+		};
+		pins_enn {
+			pinmux = <MT8173_PIN_98_URTS1__FUNC_GPIO98>;
+			output-low;
+		};
+		pins_rst {
+			pinmux = <MT8173_PIN_127_LCM_RST__FUNC_GPIO127>;
+			output-low;
+		};
+	};
+
+};
+
+&pwm0 {
+	status = "okay";
+	pinctrl-names = "default";
+	pinctrl-0 = <&disp_pwm0_pins>;
+};
+
+&mipi_tx0 {
+	status = "okay";
+};
+
+&mipi_tx1 {
+	status = "okay";
+};
+
+&dsi0 {
+	status = "okay";
+	mediatek,dual-dsi = <&dsi1>;
+	mediatek,split = <&split1>;
+	mediatek,dsi-data-rate = <1000000000>;
+	mediatek,dsi-vendor-timing;
+	#address-cells = <1>;
+	#size-cells = <0>;
+
+	panel@0 {
+		compatible = "boe,nt35523";
+		reg = <0>;
+		/*
+		 * LK uses these to power and initialize the panel.  They must stay
+		 * in the DTB, but the Linux panel driver deliberately does not
+		 * request or change them (only the mainline DSI pipeline is used).
+		 */
+		power-supply = <&mt6397_vgp4_reg>;
+		reset-gpios = <&pio 127 GPIO_ACTIVE_HIGH>;
+		enp-gpios = <&pio 96 GPIO_ACTIVE_HIGH>;
+		enn-gpios = <&pio 98 GPIO_ACTIVE_HIGH>;
+		lcd-id-gpios = <&pio 89 GPIO_ACTIVE_HIGH>;
+		backlight = <&backlight>;
+
+		port {
+			panel_in: endpoint {
+				remote-endpoint = <&dsi0_out>;
+			};
+		};
+	};
+
+	port {
+		dsi0_out: endpoint {
+			remote-endpoint = <&panel_in>;
+		};
+	};
+};
+
+/* The panel uses the UFOE block in LR mode, not bypass. */
+&{/soc/ufoe@1401a000} {
+	mediatek,ufoe-lr-mode;
+};
+/*
+ * Bootloader (LK) panel description.  LK's NT35523 driver gets the panel
+ * GPIOs and the 1.8 V supply from this node, so it must stay in the DTB
+ * even though the mainline kernel uses panel@0 under dsi0 instead.
+ */
+&{/soc} {
+	lcm: lcm {
+		compatible = "mediatek,nt35523_fhd";
+		gpio_lcd_id = <&pio 89 0>;
+		gpio_lcd_enp = <&pio 96 0>;
+		gpio_lcd_enn = <&pio 98 0>;
+		gpio_lcd_rst = <&pio 127 0>;
+		reg-lcm-1v8-supply = <&mt6397_vgp4_reg>;
 	};
 };
