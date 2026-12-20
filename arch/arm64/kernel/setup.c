@@ -279,6 +279,16 @@ u64 cpu_logical_map(unsigned int cpu)
 	return __cpu_logical_map[cpu];
 }
 
+static void __init rc_early_mark(unsigned int off, u32 val)
+{
+	void __iomem *p = early_ioremap(0x44400000UL, 0x1000);
+	if (p) {
+		writel(val, p + off);
+		mb();
+		early_iounmap(p, 0x1000);
+	}
+}
+
 void __init __no_sanitize_address setup_arch(char **cmdline_p)
 {
 	setup_initial_init_mm(_text, _etext, _edata, _end);
@@ -289,8 +299,10 @@ void __init __no_sanitize_address setup_arch(char **cmdline_p)
 
 	early_fixmap_init();
 	early_ioremap_init();
+	rc_early_mark(0x208, 0x000a3141);
 
 	setup_machine_fdt(__fdt_pointer);
+	rc_early_mark(0x20c, 0x000a3241);
 
 	/*
 	 * Initialise the static keys early as they may be enabled by the
@@ -313,6 +325,7 @@ void __init __no_sanitize_address setup_arch(char **cmdline_p)
 	 * detected and initialized.
 	 */
 	local_daif_restore(DAIF_PROCCTX_NOIRQ);
+	rc_early_mark(0x210, 0x000a3341);
 
 	/*
 	 * TTBR0 is only used for the identity mapping at this stage. Make it
@@ -343,6 +356,7 @@ void __init __no_sanitize_address setup_arch(char **cmdline_p)
 		unflatten_device_tree();
 
 	bootmem_init();
+	rc_early_mark(0x214, 0x000a3441);
 
 	kasan_init();
 

@@ -82,6 +82,14 @@
 	 *  x21        primary_entry() .. start_kernel()        FDT pointer passed at boot in x0
 	 */
 SYM_CODE_START(primary_entry)
+	/* RC_H1 */
+	movz	x9, #0x0200
+	movk	x9, #0x4440, lsl #16
+	movz	w10, #0x3148
+	movk	w10, #0x000a, lsl #16
+	str	w10, [x9]
+	dc	cvac, x9
+	dsb	sy
 	bl	record_mmu_state
 	bl	preserve_boot_args
 
@@ -503,6 +511,14 @@ SYM_FUNC_START_LOCAL(__no_granule_support)
 SYM_FUNC_END(__no_granule_support)
 
 SYM_FUNC_START_LOCAL(__primary_switch)
+	/* RC_H2 */
+	movz	x9, #0x0204
+	movk	x9, #0x4440, lsl #16
+	movz	w10, #0x3248
+	movk	w10, #0x000a, lsl #16
+	str	w10, [x9]
+	dc	cvac, x9
+	dsb	sy
 	adrp	x1, reserved_pg_dir
 	adrp	x2, init_idmap_pg_dir
 	bl	__enable_mmu
