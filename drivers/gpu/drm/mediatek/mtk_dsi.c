@@ -59,6 +59,7 @@
 #define MT8173_MMSYS_DSI1_SEL_IN	0x0a8
 #define MT8173_SPLIT_ENABLE		0x00
 #define MT8173_SPLIT_SW_RESET		0x04
+#define MT8173_SPLIT_DEBUG		0x08
 
 #define DSI_MODE_CTRL		0x14
 #define MODE				(3)
@@ -322,15 +323,23 @@ static void mtk_dsi_mmsys_route(struct mtk_dsi *dsi, bool enable)
 
 static void mtk_dsi_split_enable(struct mtk_dsi *dsi, bool enable)
 {
+	u32 val;
+
 	if (!dsi->split_regs)
 		return;
 
 	if (enable) {
+		writel(0, dsi->split_regs + MT8173_SPLIT_ENABLE);
 		writel(1, dsi->split_regs + MT8173_SPLIT_SW_RESET);
 		writel(0, dsi->split_regs + MT8173_SPLIT_SW_RESET);
+		readl_poll_timeout_atomic(dsi->split_regs + MT8173_SPLIT_DEBUG,
+					  val, (val & (0x3U << 29)) != 0,
+					  10, 20000);
 		writel(1, dsi->split_regs + MT8173_SPLIT_ENABLE);
 	} else {
 		writel(0, dsi->split_regs + MT8173_SPLIT_ENABLE);
+		writel(1, dsi->split_regs + MT8173_SPLIT_SW_RESET);
+		writel(0, dsi->split_regs + MT8173_SPLIT_SW_RESET);
 	}
 }
 
@@ -786,7 +795,14 @@ static void mtk_dsi_config_vdo_timing(struct mtk_dsi *dsi)
 static void mtk_dsi_start(struct mtk_dsi *dsi)
 {
 	mtk_dsi_writel(dsi, DSI_START, 0);
-	mtk_dsi_writel(dsi, DSI_START, 1);
+	if (dsi->dual_dsi && dsi->regs2) {
+		wmb();
+		writel_relaxed(1, dsi->regs + DSI_START);
+		writel_relaxed(1, dsi->regs2 + DSI_START);
+		wmb();
+	} else {
+		mtk_dsi_writel(dsi, DSI_START, 1);
+	}
 }
 
 static void mtk_dsi_stop(struct mtk_dsi *dsi)
@@ -987,6 +1003,13 @@ static int mtk_dsi_poweron(struct mtk_dsi *dsi)
 		}
 	}
 
+	/* Quiesce any active LK/bootloader Dual-DSI + SPLIT1 stream before reset. */
+	if (dsi->dual_dsi) {
+		mtk_dsi_writel(dsi, DSI_START, 0);
+		mtk_dsi_mask(dsi, DSI_CON_CTRL, DSI_DUAL_EN, 0);
+		mtk_dsi_split_enable(dsi, false);
+	}
+
 	mtk_dsi_enable(dsi);
 
 	if (dsi->driver_data->has_shadow_ctl)
@@ -1004,6 +1027,16 @@ static int mtk_dsi_poweron(struct mtk_dsi *dsi)
 	mtk_dsi_ps_control(dsi, true);
 	mtk_dsi_set_vm_cmd(dsi);
 	mtk_dsi_config_vdo_timing(dsi);
+
+	if (dsi->dual_dsi) {
+		mtk_dsi_mmsys_route(dsi, true);
+		if (!dsi->split_regs || !(readl(dsi->split_regs + MT8173_SPLIT_ENABLE) & 1)) {
+			mtk_dsi_split_enable(dsi, true);
+			mtk_dsi_writel(dsi, DSI_START, 0);
+			mtk_dsi_mask(dsi, DSI_CON_CTRL, DSI_DUAL_EN, DSI_DUAL_EN);
+		}
+	}
+
 	mtk_dsi_set_interrupt_enable(dsi);
 	enable_irq(dsi->irq);
 
@@ -1097,9 +1130,11 @@ static void mtk_output_dsi_enable(struct mtk_dsi *dsi)
 
 	if (dsi->dual_dsi) {
 		mtk_dsi_mmsys_route(dsi, true);
-		mtk_dsi_split_enable(dsi, true);
-		mtk_dsi_writel(dsi, DSI_START, 0);
-		mtk_dsi_mask(dsi, DSI_CON_CTRL, DSI_DUAL_EN, DSI_DUAL_EN);
+		if (!dsi->split_regs || !(readl(dsi->split_regs + MT8173_SPLIT_ENABLE) & 1)) {
+			mtk_dsi_split_enable(dsi, true);
+			mtk_dsi_writel(dsi, DSI_START, 0);
+			mtk_dsi_mask(dsi, DSI_CON_CTRL, DSI_DUAL_EN, DSI_DUAL_EN);
+		}
 	}
 
 	mtk_dsi_set_mode(dsi);

@@ -63,6 +63,7 @@
 #define UFO_START				BIT(0)
 #define UFO_BYPASS				BIT(2)
 #define UFO_LR_EN				BIT(3)
+#define UFO_SW_RST_ENGINE			BIT(8)
 
 struct mtk_ddp_comp_dev {
 	struct clk *clk;
@@ -273,6 +274,12 @@ static void mtk_ufoe_config(struct device *dev, unsigned int w,
 
 	if (!of_property_read_bool(dev->of_node, "mediatek,ufoe-lr-mode"))
 		return;
+
+	if (!cmdq_pkt) {
+		writel(0, priv->regs + DISP_REG_UFO_START);
+		writel(UFO_SW_RST_ENGINE, priv->regs + DISP_REG_UFO_START);
+		writel(0, priv->regs + DISP_REG_UFO_START);
+	}
 
 	mtk_ddp_write(cmdq_pkt, w, &priv->cmdq_reg, priv->regs,
 		      DISP_REG_UFO_FRAME_WIDTH);

@@ -423,7 +423,19 @@ static int mtk_crtc_ddp_hw_init(struct mtk_crtc *mtk_crtc)
 	}
 	if (!mtk_ddp_comp_add(mtk_crtc->ddp_comp[i], mtk_crtc->mutex))
 		mtk_mutex_add_comp(mtk_crtc->mutex, mtk_crtc->ddp_comp[i]->id);
-	mtk_mutex_enable(mtk_crtc->mutex);
+	/*
+	 * Power on / reset DSI outputs before starting upstream OVL/RDMA/UFOE
+	 * (and before enabling MUTEX), so LK's DSI/SPLIT1 is quiesced and
+	 * Dual-DSI MMSYS routing + SPLIT1 are armed while the pipe is idle.
+	 */
+	for (i = 0; i < mtk_crtc->ddp_comp_nr; i++) {
+		struct mtk_ddp_comp *comp = mtk_crtc->ddp_comp[i];
+
+		if (comp->id == DDP_COMPONENT_DSI0 || comp->id == DDP_COMPONENT_DSI1) {
+			mtk_ddp_comp_config(comp, width, height, vrefresh, bpc, NULL);
+			mtk_ddp_comp_start(comp);
+		}
+	}
 
 	mtk_crtc_set_bgclr(mtk_crtc);
 	for (i = 0; i < mtk_crtc->ddp_comp_nr; i++) {
@@ -432,9 +444,14 @@ static int mtk_crtc_ddp_hw_init(struct mtk_crtc *mtk_crtc)
 		if (i == 1)
 			mtk_ddp_comp_bgclr_in_on(comp);
 
+		if (comp->id == DDP_COMPONENT_DSI0 || comp->id == DDP_COMPONENT_DSI1)
+			continue;
+
 		mtk_ddp_comp_config(comp, width, height, vrefresh, bpc, NULL);
 		mtk_ddp_comp_start(comp);
 	}
+
+	mtk_mutex_enable(mtk_crtc->mutex);
 
 	/* Initially configure all planes */
 	for (i = 0; i < mtk_crtc->layer_nr; i++) {
