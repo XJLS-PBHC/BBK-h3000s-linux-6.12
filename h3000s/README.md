@@ -28,7 +28,11 @@ new panel driver (`panel-boe-nt35523.c`), DRM/DSI/OVL/RDMA changes, PSCI
 (`mt8173-cpu-psci.c`), ramlog, 8250 early console, TEE stack placement,
 config fragment (`arch/arm64/configs/h3000s_alpine_mvp_defconfig`), etc.
 
-## Build notes (not committed here as scripts)
+## Build notes
+
+The final build config and scripts are included: [`configs/config-gpd-6.12.121-final`](configs/config-gpd-6.12.121-final)
+and [`scripts/README.md`](scripts/README.md) (kernel build, DRM/WEXT config steps,
+and the Alpine boot/initrd packer).
 
 Toolchain: `ARCH=arm64 LLVM=1` (clang/lld). Example:
 
