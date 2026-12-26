@@ -5,6 +5,7 @@
 */
 #include <linux/clk.h>
 #include <linux/debugfs.h>
+#include <linux/delay.h>
 #include <linux/firmware.h>
 #include <linux/interrupt.h>
 #include <linux/iommu.h>
@@ -25,7 +26,7 @@
  * VPU interfaces with other blocks by share memory and interrupt.
  */
 
-#define INIT_TIMEOUT_MS		2000U
+#define INIT_TIMEOUT_MS		15000U
 #define IPI_TIMEOUT_MS		2000U
 #define VPU_IDLE_TIMEOUT_MS	1000U
 #define VPU_FW_VER_LEN		16
@@ -369,7 +370,7 @@ int vpu_ipi_send(struct platform_device *pdev,
 		vpu_dump_status(vpu);
 		goto clock_disable;
 	}
-	vpu_clock_disable(vpu);
+	/* H3000S: keep clock */ /* vpu_clock_disable(vpu); */
 
 	return 0;
 
@@ -533,6 +534,16 @@ static int load_requested_vpu(struct mtk_vpu *vpu,
 		dl_size);
 	/* reset VPU */
 	vpu_cfg_writel(vpu, 0x0, VPU_RESET);
+	{
+		void __iomem *_tp = (void __iomem *)vpu->reg.tcm + 0x100;
+		vpu_cfg_writel(vpu, 0x1, VPU_RESET);
+		wmb();
+		writel(0x12345678, _tp);
+		wmb();
+		u32 _t1 = readl(_tp);
+		dev_info(vpu->dev, "H3000S: reset1 writetest after=%08x\n", _t1);
+		vpu_cfg_writel(vpu, 0x0, VPU_RESET);
+	}
 
 	/* handle extended firmware size */
 	if (dl_size > tcm_size) {
@@ -546,6 +557,22 @@ static int load_requested_vpu(struct mtk_vpu *vpu,
 	if (fw_type == D_FW)
 		dest += VPU_DTCM_OFFSET;
 	memcpy(dest, vpu_fw->data, dl_size);
+	{
+		u32 _v0 = readl((void __iomem *)dest);
+		u32 _v1 = readl((void __iomem *)dest + 4);
+		const u32 *_f = (const u32 *)vpu_fw->data;
+		wmb();
+		{
+			void __iomem *_tp = (void __iomem *)vpu->reg.tcm + 0x100;
+			u32 _t0 = readl(_tp);
+			writel(0x12345678, _tp);
+			wmb();
+			u32 _t1 = readl(_tp);
+			dev_info(vpu->dev, "H3000S: tcm writetest before=%08x after=%08x\n", _t0, _t1);
+		}
+		dev_info(vpu->dev, "H3000S: tcm readback %s: %08x %08x fw %08x %08x\n",
+			 fw_type ? "D" : "P", _v0, _v1, _f[0], _f[1]);
+	}
 	/* download to extended memory if need */
 	if (extra_fw_size > 0) {
 		dest = vpu->extmem[fw_type].va;
@@ -588,6 +615,17 @@ int vpu_load_firmware(struct platform_device *pdev)
 		dev_err(dev, "enable clock failed %d\n", ret);
 		return ret;
 	}
+	{
+		void __iomem *_spm = ioremap(0x10006000, 0x1000);
+		if (_spm) {
+			writel(0xfffffff0, _spm + 0x2c8);
+			wmb();
+			dev_info(dev, "H3000S: MD32_SRAM_CON now %08x\n", readl(_spm + 0x2c8));
+			iounmap(_spm);
+		} else {
+			dev_err(dev, "H3000S: ioremap spm failed\n");
+		}
+	}
 
 	mutex_lock(&vpu->vpu_mutex);
 
@@ -610,6 +648,7 @@ int vpu_load_firmware(struct platform_device *pdev)
 	vpu->fw_loaded = true;
 	/* boot up vpu */
 	vpu_cfg_writel(vpu, 0x1, VPU_RESET);
+	dev_info(dev, "H3000S: kicked HOST_TO_VPU after reset\n");
 
 	ret = wait_event_interruptible_timeout(run->wq,
 					       run->signaled,
@@ -894,6 +933,8 @@ static int mtk_vpu_probe(struct platform_device *pdev)
 			/* continue to use dynamic allocation if failed */
 	}
 
+	dev->coherent_dma_mask = DMA_BIT_MASK(31); /* H3000S: force <2GB */
+	dev_info(dev, "H3000S: forced cmask=%llx\n", (unsigned long long)dev->coherent_dma_mask);
 	ret = vpu_alloc_ext_mem(vpu, D_FW);
 	if (ret) {
 		dev_err(dev, "Allocate DM failed\n");

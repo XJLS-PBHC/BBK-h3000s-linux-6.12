@@ -396,6 +396,8 @@ static int mtk_mdp_m2m_start_streaming(struct vb2_queue *q, unsigned int count)
 		mtk_mdp_dbg(1, "[%d] pm_runtime_resume_and_get failed:%d",
 			    ctx->id, ret);
 
+	mtk_mdp_clock_on(ctx->mdp_dev); /* H3000S: force MDP clocks on */
+
 	return ret;
 }
 
@@ -518,6 +520,7 @@ static void mtk_mdp_m2m_worker(struct work_struct *work)
 	mtk_mdp_hw_set_rotation(ctx);
 	mtk_mdp_hw_set_global_alpha(ctx);
 
+	mtk_mdp_vpu_init(&ctx->vpu); /* H3000S: re-init VPU before each job */
 	ret = mtk_mdp_vpu_process(&ctx->vpu);
 	if (ret) {
 		dev_err(&mdp->pdev->dev, "processing failed: %d", ret);

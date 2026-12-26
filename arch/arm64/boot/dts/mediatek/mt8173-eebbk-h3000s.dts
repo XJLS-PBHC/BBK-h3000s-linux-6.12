@@ -130,7 +130,7 @@
 			 <&apmixedsys CLK_APMIXED_MAINPLL>;
 		clock-names = "cpu", "intermediate";
 		operating-points-v2 = <&cluster0_opp>;
-		capacity-dmips-mhz = <740>;
+		capacity-dmips-mhz = <440>;
 		proc-supply = <&mt6397_vpca15_reg>;
 		sram-supply = <&mt6397_vsramca15_reg>;
 	};
@@ -146,7 +146,7 @@
 			 <&apmixedsys CLK_APMIXED_MAINPLL>;
 		clock-names = "cpu", "intermediate";
 		operating-points-v2 = <&cluster0_opp>;
-		capacity-dmips-mhz = <740>;
+		capacity-dmips-mhz = <440>;
 		proc-supply = <&mt6397_vpca15_reg>;
 		sram-supply = <&mt6397_vsramca15_reg>;
 	};
@@ -713,5 +713,26 @@
 		gpio_lcd_enn = <&pio 98 0>;
 		gpio_lcd_rst = <&pio 127 0>;
 		reg-lcm-1v8-supply = <&mt6397_vgp4_reg>;
+	};
+};
+
+/* Enable MDP (2D scaler/RSZ) + VPU for transition scaling experiments */
+&mdp_rdma0 { status = "okay"; };
+&mdp_rdma1 { status = "okay"; };
+&mdp_rsz0 { status = "okay"; };
+&mdp_rsz1 { status = "okay"; };
+&mdp_rsz2 { status = "okay"; };
+&mdp_wdma0 { status = "okay"; };
+&mdp_wrot0 { status = "okay"; };
+&mdp_wrot1 { status = "okay"; };
+&vpu { status = "okay"; };
+
+&i2c2 {
+	status = "okay";
+	clock-frequency = <400000>;
+
+	lis3dh@19 {
+		compatible = "st,lis3dh-accel";
+		reg = <0x19>;
 	};
 };
