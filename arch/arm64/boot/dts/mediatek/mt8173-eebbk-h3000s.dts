@@ -736,3 +736,125 @@
 		reg = <0x19>;
 	};
 };
+
+/* MT6630 Wi-Fi/BT combo (SDIO on mmc3) */
+&pio {
+	mmc3_pins_default: mmc3default {
+		pins_cmd_dat {
+			pinmux = <MT8173_PIN_22_MSDC3_DAT0__FUNC_MSDC3_DAT0>,
+				 <MT8173_PIN_23_MSDC3_DAT1__FUNC_MSDC3_DAT1>,
+				 <MT8173_PIN_24_MSDC3_DAT2__FUNC_MSDC3_DAT2>,
+				 <MT8173_PIN_25_MSDC3_DAT3__FUNC_MSDC3_DAT3>,
+				 <MT8173_PIN_27_MSDC3_CMD__FUNC_MSDC3_CMD>;
+			input-enable;
+			drive-strength = <MTK_DRIVE_4mA>;
+			bias-pull-up = <MTK_PUPD_SET_R1R0_10>;
+		};
+
+		pins_clk {
+			pinmux = <MT8173_PIN_26_MSDC3_CLK__FUNC_MSDC3_CLK>;
+			drive-strength = <MTK_DRIVE_4mA>;
+			bias-pull-down;
+		};
+	};
+
+	mmc3_pins_uhs: mmc3uhs {
+		pins_cmd_dat {
+			pinmux = <MT8173_PIN_22_MSDC3_DAT0__FUNC_MSDC3_DAT0>,
+				 <MT8173_PIN_23_MSDC3_DAT1__FUNC_MSDC3_DAT1>,
+				 <MT8173_PIN_24_MSDC3_DAT2__FUNC_MSDC3_DAT2>,
+				 <MT8173_PIN_25_MSDC3_DAT3__FUNC_MSDC3_DAT3>,
+				 <MT8173_PIN_27_MSDC3_CMD__FUNC_MSDC3_CMD>;
+			input-enable;
+			drive-strength = <MTK_DRIVE_4mA>;
+			bias-pull-up = <MTK_PUPD_SET_R1R0_10>;
+		};
+
+		pins_clk {
+			pinmux = <MT8173_PIN_26_MSDC3_CLK__FUNC_MSDC3_CLK>;
+			drive-strength = <MTK_DRIVE_4mA>;
+			bias-pull-down = <MTK_PUPD_SET_R1R0_10>;
+		};
+	};
+
+	cfg_gpio69_pull_dis: cfg_gpio69_pull_dis {
+		pins_pmu {
+			pinmux = <MT8173_PIN_69_SPI_CK__FUNC_GPIO69>;
+			bias-disable;
+		};
+	};
+
+	cfg_gpio69_in_pulldown: cfg_gpio69_in_pulldown {
+		pins_pmu {
+			pinmux = <MT8173_PIN_69_SPI_CK__FUNC_GPIO69>;
+			input-enable;
+			bias-pull-down;
+		};
+	};
+
+	cfg_gpio38_pull_dis: cfg_gpio38_pull_dis {
+		pins_rst {
+			pinmux = <MT8173_PIN_38_CONN_RST__FUNC_GPIO38>;
+			bias-disable;
+		};
+	};
+
+	cfg_gpio2_in_pull_dis: cfg_gpio2_in_pull_dis {
+		pins_eint {
+			pinmux = <MT8173_PIN_2_EINT2__FUNC_GPIO2>;
+			input-enable;
+			bias-disable;
+		};
+	};
+
+	cfg_gpio2_in_pullup: cfg_gpio2_in_pullup {
+		pins_eint {
+			pinmux = <MT8173_PIN_2_EINT2__FUNC_GPIO2>;
+			input-enable;
+			bias-pull-up;
+		};
+	};
+};
+
+/ {
+	combo_vmmc: regulator-combo-vmmc {
+		compatible = "regulator-fixed";
+		regulator-name = "combo_vmmc";
+		regulator-min-microvolt = <3300000>;
+		regulator-max-microvolt = <3300000>;
+		regulator-always-on;
+	};
+
+	connectivity-combo {
+		compatible = "mediatek,connectivity-combo";
+		gpio_combo_pmu_en_pin = <&pio 69 GPIO_ACTIVE_HIGH>;
+		gpio_combo_rst_pin = <&pio 38 GPIO_ACTIVE_HIGH>;
+		gpio_wifi_eint_pin = <&pio 2 GPIO_ACTIVE_HIGH>;
+		interrupt-parent = <&pio>;
+		interrupts = <2 IRQ_TYPE_LEVEL_LOW>;
+		pinctrl-names = "gpio_pmu_en_pull_dis",
+				"gpio_pmu_en_in_pulldown",
+				"gpio_rst_pull_dis",
+				"gpio_wifi_eint_in_pull_dis",
+				"gpio_wifi_eint_in_pullup";
+		pinctrl-0 = <&cfg_gpio69_pull_dis>;
+		pinctrl-1 = <&cfg_gpio69_in_pulldown>;
+		pinctrl-2 = <&cfg_gpio38_pull_dis>;
+		pinctrl-3 = <&cfg_gpio2_in_pull_dis>;
+		pinctrl-4 = <&cfg_gpio2_in_pullup>;
+	};
+};
+
+&mmc3 {
+	status = "okay";
+	pinctrl-names = "default", "state_uhs";
+	pinctrl-0 = <&mmc3_pins_default>;
+	pinctrl-1 = <&mmc3_pins_uhs>;
+	bus-width = <4>;
+	max-frequency = <50000000>;
+	cap-sd-highspeed;
+	keep-power-in-suspend;
+	cap-sdio-irq;
+	vmmc-supply = <&combo_vmmc>;
+	vqmmc-supply = <&mt6397_vio18_reg>;
+};
