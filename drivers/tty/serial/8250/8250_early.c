@@ -79,10 +79,11 @@ static void serial8250_early_out(struct uart_port *port, int offset, int value)
 static void serial_putc(struct uart_port *port, unsigned char c)
 {
 	unsigned int status;
+	int tries = 2000;
 
 	serial8250_early_out(port, UART_TX, c);
 
-	for (;;) {
+	while (tries-- > 0) {
 		status = serial8250_early_in(port, UART_LSR);
 		if (uart_lsr_tx_empty(status))
 			break;
@@ -95,6 +96,13 @@ static void early_serial8250_write(struct console *console,
 {
 	struct earlycon_device *device = console->data;
 	struct uart_port *port = &device->port;
+
+	/* LK passes console=ttyMT0 (unmatched by ttyS0), leaving bootconsole
+	 * active after mtk8250 runtime PM / userspace init starts. Stop touching
+	 * UART MMIO once userspace is running to avoid bus/LSR lockups.
+	 */
+	if (system_state >= SYSTEM_RUNNING)
+		return;
 
 	uart_console_write(port, s, count, serial_putc);
 }

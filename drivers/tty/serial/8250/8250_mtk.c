@@ -582,7 +582,6 @@ static int mtk8250_probe(struct platform_device *pdev)
 	data->rx_wakeup_irq = platform_get_irq_optional(pdev, 1);
 
 	pm_runtime_set_active(&pdev->dev);
-	pm_runtime_enable(&pdev->dev);
 
 	return 0;
 }

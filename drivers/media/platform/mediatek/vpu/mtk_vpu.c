@@ -596,6 +596,17 @@ int vpu_load_firmware(struct platform_device *pdev)
 		dev_err(dev, "enable clock failed %d\n", ret);
 		return ret;
 	}
+	/* H3000S: power on MD32/SCP SRAM (SPM MD32_SRAM_CON) before loading VPU firmware */
+	{
+		void __iomem *spm = ioremap(0x10006000, 0x1000);
+		if (spm) {
+			writel(0xfffffff0, spm + 0x2c8);
+			wmb();
+			iounmap(spm);
+		} else {
+			dev_err(dev, "H3000S: ioremap spm failed\n");
+		}
+	}
 
 	mutex_lock(&vpu->vpu_mutex);
 
