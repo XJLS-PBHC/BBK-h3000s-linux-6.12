@@ -66,12 +66,31 @@
  */
 struct tz_slot {
 	u8 bounce[4][TEE_PARAM_MEM_LIMIT];
-	/* Interrupts and their softirqs run here: a full kernel stack. */
+	/*
+	 * Interrupts and their softirqs run on this stack while an SMC is in
+	 * flight. With CONFIG_VMAP_STACK the arm64 entry code accepts only the
+	 * first 16 KB of each 32 KB-aligned window as a stack (bit THREAD_SHIFT
+	 * of SP clear) and otherwise calls panic_bad_stack(). The old layout
+	 * put the stack at offset 0x4000, in the second half of the window, so
+	 * an IRQ that became pending across the SMC (IRQs stay enabled) was
+	 * taken as a "kernel stack overflow" right after the SMC returned.
+	 *
+	 * Pad to offset 0x8000 and keep the real stack there; ree then follows
+	 * at 0xc000. SP = &ree - 0x40 = slot offset 0xbfc0, whose bit
+	 * THREAD_SHIFT is clear. The slot still fits in its 64 KB window.
+	 */
+	u8 pad[THREAD_SIZE];
 	u8 stack[THREAD_SIZE];
 	u8 ree[REE_SERVICE_BUFFER_SIZE] __aligned(64);
 	MTEEC_PARAM param[4];
 	u8 frame[256];
 } __aligned(64);
+
+_Static_assert(((offsetof(struct tz_slot, ree) - 0x40) & THREAD_SIZE) == 0,
+	       "TZ call stack must pass the arm64 VMAP_STACK alignment check");
+_Static_assert(offsetof(struct tz_slot, ree) == 3 * THREAD_SIZE,
+	       "TZ slot layout changed; recheck the SP_EL1/ree relationship");
+_Static_assert(sizeof(struct tz_slot) <= SZ_64K, "tz_slot exceeds its slot");
 
 #define TZ_SLOT_SIZE		ALIGN(sizeof(struct tz_slot), SZ_64K)
 #define TZ_NSLOTS		(TZ_WIN_SIZE / TZ_SLOT_SIZE)
