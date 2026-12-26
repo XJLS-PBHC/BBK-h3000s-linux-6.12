@@ -102,18 +102,7 @@ static int mtk_mdp_vpu_send_ap_ipi(struct mtk_mdp_vpu *vpu, uint32_t msg_id)
 	msg.ipi_id = IPI_MDP;
 	msg.vpu_inst_addr = vpu->inst_addr;
 	msg.ap_inst = (unsigned long)vpu;
-	{
-		static int _dc;
-		int _i;
-		pr_info("H3000S: vsi pre#%d msg=%x:", _dc, msg.msg_id);
-		for (_i = 0; _i < 24; _i++) pr_cont(" %08x", ((u32 *)vpu->vsi)[_i]);
-		pr_cont("\n");
-		err = mtk_mdp_vpu_send_msg((void *)&msg, sizeof(msg), vpu, IPI_MDP);
-		pr_info("H3000S: vsi post#%d:", _dc);
-		for (_i = 0; _i < 24; _i++) pr_cont(" %08x", ((u32 *)vpu->vsi)[_i]);
-		pr_cont("\n");
-		_dc++;
-	}
+	err = mtk_mdp_vpu_send_msg((void *)&msg, sizeof(msg), vpu, IPI_MDP);
 	if (!err && vpu->failure)
 		err = -EINVAL;
 
