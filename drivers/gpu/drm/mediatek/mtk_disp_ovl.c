@@ -40,6 +40,15 @@
 #define OVL_PITCH_MSB_2ND_SUBBUF			BIT(16)
 #define DISP_REG_OVL_PITCH(n)			(0x0044 + 0x20 * (n))
 #define OVL_CONST_BLEND					BIT(28)
+/* MT8173 DISP_REG_OVL_PITCH(n) bits [31:16] = SUR_ALFA (per-layer blend eq).
+ * From vendor ddp_ovl.c: bit 31 = sur_aen, [23:22]/[21:20] = dst_alpha,
+ * [19:18]/[17:16] = src_alpha; DISP_ALPHA_ONE=0, SRC=1, SRC_INVERT=2.
+ * 0x80A00000 = src * 1 + dst * (1 - src.a) (true premultiplied SRC_OVER).
+ */
+#define OVL_SUR_ALFA_MASK				0x80ff0000U
+static unsigned int mt8173_sur_alfa = 0x80a00000U;
+module_param(mt8173_sur_alfa, uint, 0644);
+MODULE_PARM_DESC(mt8173_sur_alfa, "MT8173 OVL SUR_ALFA high-16 word for premul ARGB (0=off, 0x80a00000=premul)");
 #define DISP_REG_OVL_RDMA_CTRL(n)		(0x00c0 + 0x20 * (n))
 #define DISP_REG_OVL_RDMA_GMC(n)		(0x00c8 + 0x20 * (n))
 #define DISP_REG_OVL_ADDR_MT2701		0x0040
@@ -154,6 +163,7 @@ struct mtk_disp_ovl_data {
 	const u32 *formats;
 	size_t num_formats;
 	bool supports_clrfmt_ext;
+	bool supports_sur_alfa;
 };
 
 /*
@@ -578,6 +588,7 @@ void mtk_ovl_layer_config(struct device *dev, unsigned int idx,
 	unsigned int src_size = (pending->height << 16) | pending->width;
 	unsigned int blend_mode = state->base.pixel_blend_mode;
 	unsigned int ignore_pixel_alpha = 0;
+	unsigned int sur_alfa = 0;
 	unsigned int con;
 
 	if (!pending->enable) {
@@ -636,7 +647,12 @@ void mtk_ovl_layer_config(struct device *dev, unsigned int idx,
 
 	mtk_ddp_write_relaxed(cmdq_pkt, con, &ovl->cmdq_reg, ovl->regs,
 			      DISP_REG_OVL_CON(idx));
-	mtk_ddp_write_relaxed(cmdq_pkt, pitch_lsb | ignore_pixel_alpha,
+	if (ovl->data->supports_sur_alfa && !ignore_pixel_alpha &&
+	    state->base.fb && state->base.fb->format->has_alpha &&
+	    (con & OVL_CON_AEN) && mt8173_sur_alfa)
+		sur_alfa = mt8173_sur_alfa & OVL_SUR_ALFA_MASK;
+
+	mtk_ddp_write_relaxed(cmdq_pkt, pitch_lsb | ignore_pixel_alpha | sur_alfa,
 			      &ovl->cmdq_reg, ovl->regs, DISP_REG_OVL_PITCH(idx));
 	mtk_ddp_write_relaxed(cmdq_pkt, src_size, &ovl->cmdq_reg, ovl->regs,
 			      DISP_REG_OVL_SRC_SIZE(idx));
@@ -762,6 +778,7 @@ static const struct mtk_disp_ovl_data mt8173_ovl_driver_data = {
 	.smi_id_en = true,
 	.layer_nr = 4,
 	.fmt_rgb565_is_0 = true,
+	.supports_sur_alfa = true,
 	.formats = mt8173_formats,
 	.num_formats = ARRAY_SIZE(mt8173_formats),
 };
