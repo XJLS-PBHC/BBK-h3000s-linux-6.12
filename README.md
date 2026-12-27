@@ -18,6 +18,7 @@ For detailed upstream Linux kernel documentation, see the original [`README`](RE
 
 ## What's Inside `h3000s/`
 
+- **[`h3000s/HANDOVER.md`](h3000s/HANDOVER.md)** — **Full Chinese handover guide** (repositories, hardware/boot specs, 6.12 fixes, Mesa 26.3.2 summary, ChromeOS `img-rogue` 1.7 vs 1.10 ABI comparison, and recommended next steps).
 - **[`h3000s/README.md`](h3000s/README.md)** — Kernel commit summary, build notes, and critical config options (built-in DRM, `CONFIG_CFG80211_WEXT=y`).
 - **[`h3000s/configs/`](h3000s/configs/)** — Final kernel config (`config-gpd-6.12.121-final`).
 - **[`h3000s/scripts/`](h3000s/scripts/README.md)** — Build helpers and Alpine Linux boot/initrd packaging scripts (`mk_alpine_boot_v2.py`, `build_gpd_612.sh`, etc.).
