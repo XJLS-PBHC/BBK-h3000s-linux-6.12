@@ -1,0 +1,126 @@
+diff --git a/vulkan/pvr_android.c b/vulkan/pvr_android.c
+index 7785444..d5556c6 100644
+--- a/vulkan/pvr_android.c
++++ b/vulkan/pvr_android.c
+@@ -8,6 +8,8 @@
+ #   include "pvr_android.h"
+ #   include "pvr_device.h"
+ #   include "pvr_image.h"
++
++#define H3_FBCDC_MOD 0x50000001ULL
+ #   include "pvr_physical_device.h"
+ #   include "pvr_winsys.h"
+ 
+@@ -32,6 +34,11 @@ static VkResult pvr_validate_gralloc_layout(
+    uint32_t layers,
+    const VkImageDrmFormatModifierExplicitCreateInfoEXT *mod)
+ {
++   if (mod->drmFormatModifier == H3_FBCDC_MOD &&
++       mod->drmFormatModifierPlaneCount == 1 && format != VK_FORMAT_UNDEFINED &&
++       vk_format_get_plane_count(format) == 1 && !vk_format_is_compressed(format))
++      return VK_SUCCESS;
++
+    if (mod->drmFormatModifier != DRM_FORMAT_MOD_LINEAR ||
+        mod->drmFormatModifierPlaneCount != 1 || format == VK_FORMAT_UNDEFINED ||
+        vk_format_get_plane_count(format) != 1 ||
+diff --git a/vulkan/pvr_image.c b/vulkan/pvr_image.c
+index 3b85529..2562fb7 100644
+--- a/vulkan/pvr_image.c
++++ b/vulkan/pvr_image.c
+@@ -23,6 +23,8 @@
+ 
+ #include "pvr_image.h"
+ 
++#define H3_FBCDC_MOD 0x50000001ULL
++
+ #include <assert.h>
+ #include <stdbool.h>
+ #include <stdint.h>
+@@ -148,13 +150,15 @@ static void pvr_image_init_fbcdc(const struct pvr_device *device,
+    const struct pvr_device_info *dev_info = &device->pdevice->dev_info;
+ 
+    image->fbcdc = false;
+-
+    if (PVR_GET_FEATURE_VALUE(dev_info, fbcdc_algorithm, 0) != 2 ||
+        !PVR_HAS_FEATURE(dev_info, tpu_image_state_v2))
+       return;
+ 
+-   if (image->vk.tiling != VK_IMAGE_TILING_OPTIMAL ||
+-       image->memlayout != PVR_MEMLAYOUT_TWIDDLED ||
++   if (image->vk.tiling != VK_IMAGE_TILING_OPTIMAL &&
++       image->vk.drm_format_mod != H3_FBCDC_MOD)
++      return;
++
++   if (image->memlayout != PVR_MEMLAYOUT_TWIDDLED ||
+        image->vk.image_type != VK_IMAGE_TYPE_2D ||
+        image->plane_count != 1 ||
+        image->vk.mip_levels != 1 ||
+@@ -164,8 +168,8 @@ static void pvr_image_init_fbcdc(const struct pvr_device *device,
+       return;
+ 
+ #ifdef VK_USE_PLATFORM_ANDROID_KHR
+-   if (image->vk.android_buffer_type != ANDROID_BUFFER_NONE)
+-      return;
++   /* H3000S ext: allow FBCDC for android buffers that are TWIDDLED+OPTIMAL */
++   /* if (image->vk.android_buffer_type != ANDROID_BUFFER_NONE) return; */
+ #endif
+ 
+    if (!(image->vk.usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT))
+@@ -222,9 +226,12 @@ static void pvr_image_init_memlayout(struct pvr_image *image)
+       image->memlayout = PVR_MEMLAYOUT_LINEAR;
+       break;
+    case VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT:
+-      /* Support only LINEAR now */
+-      assert(image->vk.drm_format_mod == DRM_FORMAT_MOD_LINEAR);
+-      image->memlayout = PVR_MEMLAYOUT_LINEAR;
++      if (image->vk.drm_format_mod == H3_FBCDC_MOD)
++         image->memlayout = PVR_MEMLAYOUT_TWIDDLED;
++      else {
++         assert(image->vk.drm_format_mod == DRM_FORMAT_MOD_LINEAR);
++         image->memlayout = PVR_MEMLAYOUT_LINEAR;
++      }
+       break;
+    }
+ }
+@@ -388,15 +395,20 @@ static VkResult pvr_pick_modifier(const VkImageCreateInfo *pCreateInfo,
+ 
+    if (mod_list)
+       for (unsigned i = 0; i < mod_list->drmFormatModifierCount; i++)
+-         if (mod_list->pDrmFormatModifiers[i] == DRM_FORMAT_MOD_LINEAR)
++         if (mod_list->pDrmFormatModifiers[i] == DRM_FORMAT_MOD_LINEAR ||
++                mod_list->pDrmFormatModifiers[i] == H3_FBCDC_MOD)
+             *modifier = DRM_FORMAT_MOD_LINEAR;
+ 
+    if (explicit_mod) {
+       const uint32_t bpp = vk_format_get_blocksize(pCreateInfo->format);
+-      assert(explicit_mod->drmFormatModifier == DRM_FORMAT_MOD_LINEAR &&
+-             explicit_mod->drmFormatModifierPlaneCount == 1);
++      assert(explicit_mod->drmFormatModifierPlaneCount == 1);
+       *modifier = explicit_mod->drmFormatModifier;
+ 
++      if (explicit_mod->drmFormatModifier == H3_FBCDC_MOD) {
++         /* H3000S: accept our twiddled+FBCDC modifier; no linear pitch checks. */
++      } else {
++      assert(explicit_mod->drmFormatModifier == DRM_FORMAT_MOD_LINEAR);
++
+       if (explicit_mod->pPlaneLayouts[0].offset != 0)
+          return VK_ERROR_INVALID_DRM_FORMAT_MODIFIER_PLANE_LAYOUT_EXT;
+ 
+@@ -409,6 +421,7 @@ static VkResult pvr_pick_modifier(const VkImageCreateInfo *pCreateInfo,
+           pCreateInfo->extent.width * bpp) {
+          return VK_ERROR_INVALID_DRM_FORMAT_MODIFIER_PLANE_LAYOUT_EXT;
+       }
++      }
+    }
+ 
+    return VK_SUCCESS;
+@@ -482,7 +495,8 @@ void pvr_image_init(struct pvr_device *device,
+       if (res != VK_SUCCESS)
+          assert(res == VK_SUCCESS);
+ 
+-      assert(image->vk.drm_format_mod == DRM_FORMAT_MOD_LINEAR);
++      assert(image->vk.drm_format_mod == DRM_FORMAT_MOD_LINEAR ||
++             image->vk.drm_format_mod == H3_FBCDC_MOD);
+    }
+ 
+    pvr_image_init_memlayout(image);

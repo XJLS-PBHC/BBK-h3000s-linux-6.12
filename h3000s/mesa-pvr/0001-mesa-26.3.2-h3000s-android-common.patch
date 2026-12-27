@@ -1,0 +1,135 @@
+diff --git a/meson.build b/meson.build
+--- a/meson.build
++++ b/meson.build
+@@ -2094,7 +2094,7 @@
+ dep_spirv_tools = dependency(
+   'SPIRV-Tools',
+   required : with_spirv_tools,
+-  version : '>= 2024.1',
++  version : '>= 2023.4',
+ )
+ if dep_spirv_tools.found()
+   pre_args += '-DHAVE_SPIRV_TOOLS'
+diff --git a/src/compiler/nir/nir_intrinsics.py b/src/compiler/nir/nir_intrinsics.py
+--- a/src/compiler/nir/nir_intrinsics.py
++++ b/src/compiler/nir/nir_intrinsics.py
+@@ -3209,21 +3209,21 @@
+ # smp_pco(data, tex_state, smp_state)
+ # Performs a standard sampling operation with the given data and state words.
+ # Outputs between 1-4 comps.
+-intrinsic("smp_pco", src_comp=[16, 4, 4], dest_comp=0, indices=[SMP_FLAGS_PCO, RANGE, ACCESS], bit_sizes=[32])
++intrinsic("smp_pco", src_comp=[-1, 4, 4], dest_comp=0, indices=[SMP_FLAGS_PCO, RANGE, ACCESS], bit_sizes=[32])
+ 
+ # smp_coeffs_pco(data, tex_state, smp_state)
+ # Returns the calculated sampling coefficients for the given data and state words.
+ # Actually outputs 7/14 components, but NIR doesn't support those for num_components, so fake it as 16 for now.
+-intrinsic("smp_coeffs_pco", src_comp=[16, 4, 4], dest_comp=16, indices=[SMP_FLAGS_PCO, RANGE, ACCESS], bit_sizes=[32])
++intrinsic("smp_coeffs_pco", src_comp=[-1, 4, 4], dest_comp=16, indices=[SMP_FLAGS_PCO, RANGE, ACCESS], bit_sizes=[32])
+ 
+ # smp_raw_pco(data, tex_state, smp_state)
+ # Returns the raw sampling data for the given data and state words.
+ # Actually outputs 4/8/12/16 components, but NIR doesn't support num_components == 12, so fake it as 8 for now.
+-intrinsic("smp_raw_pco", src_comp=[16, 4, 4], dest_comp=16, indices=[SMP_FLAGS_PCO, RANGE, ENABLED_CHANNELS, ACCESS], bit_sizes=[32])
++intrinsic("smp_raw_pco", src_comp=[-1, 4, 4], dest_comp=16, indices=[SMP_FLAGS_PCO, RANGE, ENABLED_CHANNELS, ACCESS], bit_sizes=[32])
+ 
+ # smp_write_pco(data, tex_state, smp_state)
+ # Performs a sample write for the given data and state words.
+-intrinsic("smp_write_pco", src_comp=[16, 4, 4], indices=[SMP_FLAGS_PCO, RANGE, ACCESS], bit_sizes=[32])
++intrinsic("smp_write_pco", src_comp=[-1, 4, 4], indices=[SMP_FLAGS_PCO, RANGE, ACCESS], bit_sizes=[32])
+ 
+ # alphatst_pco(data, comparator, comparison op)
+ # Performs an alpha test on the given parameters, returning float 0/1 depending on the comparison result.
+diff --git a/src/util/blake3/blake3_impl.h b/src/util/blake3/blake3_impl.h
+--- a/src/util/blake3/blake3_impl.h
++++ b/src/util/blake3/blake3_impl.h
+@@ -64,7 +64,7 @@
+     #if defined(__ARM_BIG_ENDIAN)
+       #define BLAKE3_USE_NEON 0
+     #else
+-      #define BLAKE3_USE_NEON 1
++      #define BLAKE3_USE_NEON 0
+     #endif
+   #else
+     #define BLAKE3_USE_NEON 0
+diff --git a/src/util/disk_cache_os.c b/src/util/disk_cache_os.c
+--- a/src/util/disk_cache_os.c
++++ b/src/util/disk_cache_os.c
+@@ -998,6 +998,13 @@
+    }
+ 
+    if (path) {
++#if DETECT_OS_ANDROID
++      char uid_dir[32];
++      snprintf(uid_dir, sizeof(uid_dir), "u_%u", (unsigned)geteuid());
++      path = concatenate_and_mkdir(mem_ctx, path, uid_dir, mkdir);
++      if (!path)
++         return NULL;
++#endif
+       path = concatenate_and_mkdir(mem_ctx, path, cache_dir_name, mkdir);
+       if (!path)
+          return NULL;
+@@ -1091,8 +1098,10 @@
+     * Don't forget to also set the shader cache path to something readable
+     * and writable by the application via `mesa.shader.cache.dir`.
+     */
+-#if defined(SHADER_CACHE_DISABLE_BY_DEFAULT) || DETECT_OS_ANDROID
++#if defined(SHADER_CACHE_DISABLE_BY_DEFAULT)
+    bool disable_by_default = true;
++#elif DETECT_OS_ANDROID
++   bool disable_by_default = (os_get_option_secure("MESA_SHADER_CACHE_DIR") == NULL);
+ #else
+    bool disable_by_default = false;
+ #endif
+diff --git a/src/util/u_gralloc/u_gralloc.c b/src/util/u_gralloc/u_gralloc.c
+--- a/src/util/u_gralloc/u_gralloc.c
++++ b/src/util/u_gralloc/u_gralloc.c
+@@ -24,12 +24,12 @@
+    struct u_gralloc *(*create)();
+ } u_grallocs[] = {
+    /* Prefer the CrOS API as it is significantly faster than IMapper4 */
+-   {.type = U_GRALLOC_TYPE_CROS, .create = u_gralloc_cros_api_create},
++//    {.type = U_GRALLOC_TYPE_CROS, .create = u_gralloc_cros_api_create},
+ #ifdef USE_IMAPPER4_METADATA_API
+    {.type = U_GRALLOC_TYPE_GRALLOC4, .create = u_gralloc_imapper_api_create},
+ #endif /* USE_IMAPPER4_METADATA_API */
+-   {.type = U_GRALLOC_TYPE_LIBDRM, .create = u_gralloc_libdrm_create},
+-   {.type = U_GRALLOC_TYPE_QCOM, .create = u_gralloc_qcom_create},
++//    {.type = U_GRALLOC_TYPE_LIBDRM, .create = u_gralloc_libdrm_create},
++//    {.type = U_GRALLOC_TYPE_QCOM, .create = u_gralloc_qcom_create},
+    {.type = U_GRALLOC_TYPE_FALLBACK, .create = u_gralloc_fallback_create},
+ };
+ 
+diff --git a/src/util/u_gralloc/u_gralloc_fallback.c b/src/util/u_gralloc/u_gralloc_fallback.c
+--- a/src/util/u_gralloc/u_gralloc_fallback.c
++++ b/src/util/u_gralloc/u_gralloc_fallback.c
+@@ -109,6 +109,20 @@
+    if (hnd->handle->numFds == 0)
+       return -EINVAL;
+ 
++   /* H3000S H3GR handle parser (avoids libhardware.so / gralloc0 dependency) */
++   if (hnd->handle->numInts >= 14 && hnd->handle->data[hnd->handle->numFds] == 0x48334752) {
++      const int *ints = &hnd->handle->data[hnd->handle->numFds];
++      out->drm_fourcc = (uint32_t)ints[10];
++      out->modifier = DRM_FORMAT_MOD_LINEAR;
++      out->num_planes = 1;
++      out->fds[0] = hnd->handle->data[0];
++      out->offsets[0] = 0;
++      out->strides[0] = ints[3] * ints[11];
++      out->alloc_size = (uint64_t)(uint32_t)ints[8] | ((uint64_t)(uint32_t)ints[9] << 32);
++      out->layer_count = (uint64_t)ints[5];
++      return 0;
++   }
++
+    if (is_hal_format_yuv(hnd->hal_format)) {
+       int ret = fallback_gralloc_get_yuv_info(gralloc, hnd, out);
+       /*
+@@ -178,8 +192,7 @@
+    struct fallback_gralloc *gr = CALLOC_STRUCT(fallback_gralloc);
+    int err = 0;
+ 
+-   err = hw_get_module(GRALLOC_HARDWARE_MODULE_ID,
+-                       (const hw_module_t **)&gr->gralloc_module);
++   err = -ENOENT; /* H3000S: use H3GR handle metadata directly, do not dlopen gralloc0 */
+ 
+    if (err) {
+       mesa_logw(

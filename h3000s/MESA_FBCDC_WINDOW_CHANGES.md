@@ -18,7 +18,7 @@ GPU memory bandwidth for Skia's full-screen passes.
   -> Android `GraphicBufferMapper::getPixelFormatModifier` -> Mesa u_gralloc
   (`u_gralloc_imapper5_api.cpp` -> `getPixelFormatModifier`) -> `info.modifier`.
 
-### 2) Mesa pvr (src/imagination/vulkan/ — in /tmp/mesa_build/mesa-26.3.2, not in git)
+### 2) Mesa pvr (src/imagination/vulkan/ — archived as patches in `mesa-pvr/`)
 - defines `H3_FBCDC_MOD 0x50000001ULL` in pvr_image.c and pvr_android.c.
 - `pvr_pick_modifier()`: accept H3_FBCDC_MOD in modifier list and explicit-modifier
   path (skip the LINEAR-only pitch assertions for it).

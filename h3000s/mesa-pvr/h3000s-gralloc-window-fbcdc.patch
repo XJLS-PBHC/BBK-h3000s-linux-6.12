@@ -1,0 +1,69 @@
+diff --git a/allocator.cpp b/allocator.cpp
+index 96078cd..cbcfadd 100644
+--- a/allocator.cpp
++++ b/allocator.cpp
+@@ -172,6 +172,22 @@ class H3000sAllocator final : public BnAllocator {
+         uint64_t allocSize = 0;
+         h3000s::computeGeometry(desc.width, desc.height, desc.layerCount, fmt, &stridePx, &allocSize);
+         uint64_t usage = static_cast<uint64_t>(desc.usage);
++        bool fbcdc = false;
++        if ((usage & (uint64_t)BufferUsage::GPU_RENDER_TARGET) && desc.layerCount == 1 &&
++            desc.width >= 128 && desc.height >= 128 && fi.bpp == 4 &&
++            desc.width <= 2048 && desc.height <= 2048) {
++            int32_t pw = 1, ph = 1;
++            while (pw < desc.width) pw <<= 1;
++            while (ph < desc.height) ph <<= 1;
++            uint64_t nt = (uint64_t)pw * ph / 64;
++            uint64_t hdr = (nt + 255) / 256;
++            uint64_t used = (uint64_t)((desc.width + 7) / 8) * ((desc.height + 7) / 8);
++            if (used + hdr + 1 < nt) {
++                fbcdc = true;
++                stridePx = pw;
++                allocSize = (uint64_t)pw * ph * (uint64_t)fi.bpp;
++            }
++        }
+ 
+         out->stride = stridePx;
+         out->buffers.clear();
+@@ -222,6 +238,7 @@ class H3000sAllocator final : public BnAllocator {
+             nh.ints[h3000s::INT_BPP] = (int32_t)fi.bpp;
+             nh.ints[h3000s::INT_ID_LO] = (int32_t)(uint32_t)(id & 0xFFFFFFFFULL);
+             nh.ints[h3000s::INT_ID_HI] = (int32_t)(uint32_t)(id >> 32);
++            nh.ints[h3000s::INT_MODIFIER] = fbcdc ? (int32_t)0x50000001 : 0;
+             out->buffers.push_back(std::move(nh));
+         }
+         return ScopedAStatus::ok();
+diff --git a/h3000s_gralloc.h b/h3000s_gralloc.h
+index 872b0d5..14b696a 100644
+--- a/h3000s_gralloc.h
++++ b/h3000s_gralloc.h
+@@ -14,7 +14,7 @@ namespace h3000s {
+ 
+ constexpr int32_t kHandleMagic = 0x48334752; // "H3GR"
+ constexpr int kNumFds = 2;  // [0]=buffer dma-buf/memfd, [1]=metadata+reserved memfd
+-constexpr int kNumInts = 14;
++constexpr int kNumInts = 15;
+ constexpr size_t kMetaPageSize = 4096;
+ constexpr size_t kMaxReservedSize = 4096;
+ constexpr size_t kMetaFdTotalSize = kMetaPageSize + kMaxReservedSize;
+@@ -34,6 +34,7 @@ enum IntSlot {
+     INT_BPP = 11,
+     INT_ID_LO = 12,
+     INT_ID_HI = 13,
++    INT_MODIFIER = 14,
+ };
+ 
+ struct alignas(8) SharedMetadata {
+diff --git a/mapper.cpp b/mapper.cpp
+index 580f970..5d526ca 100644
+--- a/mapper.cpp
++++ b/mapper.cpp
+@@ -372,7 +372,7 @@ class H3000sMapper final : public vendor::mapper::IMapperV5Impl {
+                 } else if constexpr (T == StandardMetadataType::PIXEL_FORMAT_FOURCC) {
+                     return provide(static_cast<uint32_t>(h3000s::handleI32(h, h3000s::INT_FOURCC)));
+                 } else if constexpr (T == StandardMetadataType::PIXEL_FORMAT_MODIFIER) {
+-                    return provide(uint64_t{0}); // DRM_FORMAT_MOD_LINEAR
++                    return provide(static_cast<uint64_t>(static_cast<uint32_t>(h3000s::handleI32(h, h3000s::INT_MODIFIER))));
+                 } else if constexpr (T == StandardMetadataType::USAGE) {
+                     return provide(static_cast<BufferUsage>(
+                         h3000s::handleU64(h, h3000s::INT_USAGE_LO, h3000s::INT_USAGE_HI)));

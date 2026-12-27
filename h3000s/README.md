@@ -67,7 +67,9 @@ The Android 16 side uses a patched Mesa 26.3.2 PowerVR Vulkan driver
 (`libvulkan_powervr_mesa.so` / deployed as `/vendor/lib64/hw/vulkan.powervr.so`).
 The last deployed build was a "window FBCDC" build; details are in
 [`MESA_FBCDC_WINDOW_CHANGES.md`](MESA_FBCDC_WINDOW_CHANGES.md).
-The Mesa binaries/source snapshot are not stored in this git repository.
+The Mesa binaries and full source tree are not stored in this repository;
+the complete MIT-licensed patch series against upstream `mesa-26.3.2` and
+its matching gralloc patch are archived under [`mesa-pvr/`](mesa-pvr/README.md).
 
 ## License
 
